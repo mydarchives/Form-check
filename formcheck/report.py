@@ -5,7 +5,8 @@ import math
 
 UNIT_FMT = {"m": lambda v: f"{v * 100:+.1f} cm", "deg": lambda v: f"{v:.0f}°",
             "femur": lambda v: f"{v * 100:+.0f}% femur", "frac": lambda v: f"{v * 100:+.0f}%",
-            "torso": lambda v: f"{v:.2f}× torso"}
+            "torso": lambda v: f"{v:.2f}× torso", "s": lambda v: f"{v:.1f} s",
+            "pct": lambda v: f"{v * 100:.0f}%", "arm": lambda v: f"{v * 100:+.0f}% upper arm"}
 MARK = {"on target": "✅", "borderline": "🟡", "fix": "❌", "n/a": "–"}
 
 

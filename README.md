@@ -131,7 +131,12 @@ Overrides, if auto-detection gets it wrong:
 
 - Angles are 2-D from one camera: good to roughly ±5° on a clean side view. The report warns when
   the camera isn't side-on, because horizontal numbers suffer most.
-- Spine rounding, grip and stance width, and anything out of the camera plane are not measured.
+- Spine rounding, grip and stance width, and anything out of the camera plane are not measured:
+  the pose model has no points along the spine, so a rounded back can't be seen.
+- Dips check depth, lockout, shoulder shrug (ear-to-shoulder gap at the bottom vs the top),
+  shoulders sinking below the elbows, a controlled descent (at least ~1 s down) and leg kicking
+  (knee bend during the rep). Forward lean is shown live but not scored: it differs between chest
+  and triceps dips.
 - Velocity loss as an effort signal assumes the same lift, load and setup.
 
 ## Tests

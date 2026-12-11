@@ -137,3 +137,20 @@ def test_pullup_getting_off_the_bar_is_not_a_rep():
     assert len(reps) == 3
     for r in reps:  # every rep starts and ends at the hang, not partway up or stepping down
         assert abs(sh[r.start] - 540) < 12 and abs(sh[r.end] - 540) < 12
+
+
+def test_dip_shoulder_checks():
+    from formcheck.metrics import _support_metrics
+    n = 30
+    # top (frame 0): ear 60 px above the shoulder, shoulder 70 px above the elbow;
+    # bottom (frame 15): shoulders shrugged to 40 px from the ear and sunk 14 px below the elbow
+    sh = np.tile([300.0, 500.0], (n, 1)); el = np.tile([330.0, 570.0], (n, 1))
+    sh[10:21] = [300, 640]; el[10:21] = [360, 626]
+    ear = sh + [0, -60]; ear[10:21] = sh[10:21] + [0, -40]
+    m = _support_metrics({"ear": ear, "shoulder": sh, "elbow": el}, 0, 15, 29, 3)
+    assert abs(m["shrug_ratio"] - 40 / 60) < 1e-6
+    assert m["shoulder_below_elbow_turn"] > 0.1
+    r = score_rep(get_lift("dip"), {"elbow_turn_deg": 90, "elbow_end_deg": 170, "ecc_time_s": 1.2,
+                                     "knee_range_deg": 10, **m})
+    statuses = {c["key"]: c["status"] for c in r["checks"]}
+    assert statuses["shrug"] == "borderline" and statuses["tempo"] == "on target"

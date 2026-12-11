@@ -12,6 +12,7 @@ from .video import VideoInfo, frames
 
 # MediaPipe landmark indices
 NOSE = 0
+L_EAR, R_EAR = 7, 8
 L_SHOULDER, R_SHOULDER = 11, 12
 L_ELBOW, R_ELBOW = 13, 14
 L_WRIST, R_WRIST = 15, 16

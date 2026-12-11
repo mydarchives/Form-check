@@ -16,7 +16,7 @@ const LIVE = {
   press: [["Elbow", "elbow", "elbow"], ["Torso lean", "lean", "shoulder"]],
   row: [["Torso lean", "lean", "shoulder"], ["Elbow", "elbow", "elbow"]],
   pullup: [["Elbow", "elbow", "elbow"]],
-  dip: [["Elbow", "elbow", "elbow"]],
+  dip: [["Elbow", "elbow", "elbow"], ["Torso lean", "lean", "shoulder"]],
   muscleup: [["Elbow", "elbow", "elbow"]],
 };
 export const liveAngles = (result) => LIVE[result.lift] || [];

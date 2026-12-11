@@ -71,6 +71,14 @@ export const LIFTS = {
       "Go down until the elbows reach 90°."),
     C("lockout", "Locked out at the top", "elbow_end_deg", "min", 160, 150, "deg",
       "Lock the elbows at the top."),
+    C("shrug", "Shoulders down, not shrugged", "shrug_ratio", "min", 0.8, 0.65, "pct",
+      "Keep the shoulders down and back, away from the ears."),
+    C("shoulder_depth", "Shoulders no lower than elbows", "shoulder_below_elbow_turn", "max",
+      0.1, 0.25, "arm", "Don't sink past the elbows: stop with the shoulders level with them."),
+    C("tempo", "Controlled descent", "ecc_time_s", "min", 1.0, 0.6, "s",
+      "Lower under control: about a second on the way down."),
+    C("legs", "Legs still, no kicking", "knee_range_deg", "max", 35, 50, "deg",
+      "Keep the legs still: press up with the arms, no kicking."),
   ]},
   muscleup: { name: "muscleup", label: "Muscle-up", signal: "shoulders", rest: "bottom", checks: [
     C("hang", "Full hang at the bottom", "elbow_start_deg", "min", 155, 140, "deg",
@@ -91,7 +99,7 @@ const WEIGHTS = {
   press: { lockout: 2, lean: 2, bar_path: 1.5 },
   row: { torso: 2, rom: 1 },
   pullup: { chin: 3, hang: 2, swing: 1 },
-  dip: { depth: 2, lockout: 1 },
+  dip: { depth: 2, lockout: 1, shrug: 1.5, shoulder_depth: 1, tempo: 1, legs: 1 },
   muscleup: { hang: 1.5, lockout: 2, swing: 1 },
 };
 const HORIZONTAL = new Set(["midfoot", "bar_path", "bar_close", "touch"]);

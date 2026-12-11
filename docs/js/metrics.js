@@ -2,7 +2,7 @@
 // Points are {x: Float64Array, y: Float64Array} over frames.
 import { gradient, isFin, nanMax, nanMedian, nanMin } from "./signals.js";
 
-export const LM = { NOSE: 0, L_SHOULDER: 11, R_SHOULDER: 12, L_HIP: 23, R_HIP: 24 };
+export const LM = { NOSE: 0, L_EAR: 7, R_EAR: 8, L_SHOULDER: 11, R_SHOULDER: 12, L_HIP: 23, R_HIP: 24 };
 export const SIDE = {
   left: { shoulder: 11, elbow: 13, wrist: 15, hip: 23, knee: 25, ankle: 27, heel: 29, foot: 31 },
   right: { shoulder: 12, elbow: 14, wrist: 16, hip: 24, knee: 26, ankle: 28, heel: 30, foot: 32 },
@@ -104,6 +104,7 @@ export function buildSeries(lift, bar, pose, scene, fps) {
     const s = SIDE[scene.side];
     for (const [k, j] of Object.entries(s)) points[k] = point(pose, j);
     points.nose = point(pose, LM.NOSE);
+    points.ear = point(pose, scene.side === "left" ? LM.L_EAR : LM.R_EAR);
     points.shoulders = mid(point(pose, LM.L_SHOULDER), point(pose, LM.R_SHOULDER));
     points.hips = mid(point(pose, LM.L_HIP), point(pose, LM.R_HIP));
     const p = points;
@@ -140,6 +141,23 @@ export function buildSeries(lift, bar, pose, scene, fps) {
 }
 
 const at = (a, i) => (a && i >= 0 && i < a.length ? a[i] : NaN);
+const med = (a, i, half) => nanMedian(a.slice(Math.max(0, i - half), i + half + 1));
+
+// Shoulder position in support lifts (dips): shrug_ratio = ear-to-shoulder gap at the bottom
+// / at the top (under 1 = shoulders creep toward the ears); shoulder_below_elbow_turn = how
+// far the shoulder sinks below the elbow at the bottom, as a fraction of the upper arm.
+function supportMetrics(P, s, t, e, half) {
+  const n = P.shoulder.x.length, gap = new Float64Array(n);
+  for (let i = 0; i < n; i++) gap[i] = Math.hypot(P.ear.x[i] - P.shoulder.x[i], P.ear.y[i] - P.shoulder.y[i]);
+  const top = med(gap, s, half);
+  const shrug = top && isFin(top) ? med(gap, t, 2) / top : NaN;
+  const arms = [];
+  for (let i = s; i <= e; i++) arms.push(Math.hypot(P.shoulder.x[i] - P.elbow.x[i], P.shoulder.y[i] - P.elbow.y[i]));
+  const arm = nanMedian(arms);
+  const drop = arm ? (P.shoulder.y[t] - P.elbow.y[t]) / arm : NaN;
+  return { shrug_ratio: shrug, shoulder_below_elbow_turn: drop };
+}
+
 // largest angle within +-half frames of i: lockouts and full hangs are judged by the
 // straightest moment at the rest position, not one exact frame
 const mostOpen = (a, i, half) => {
@@ -195,6 +213,12 @@ export function repMetrics(rep, lift, ser, scene, fps) {
     for (let i = s; i <= e; i++) { torsos.push(Math.hypot(P.shoulder.x[i] - P.hip.x[i], P.shoulder.y[i] - P.hip.y[i])); hx.push(P.hips.x[i]); }
     const torso = nanMedian(torsos);
     m.swing_ratio = torso ? (nanMax(hx) - nanMin(hx)) / torso : NaN;
+    Object.assign(m, supportMetrics(P, s, t, e, half));
+    // legs kicking: how much the knee bends and straightens during the rep
+    const hid = ser.legsHidden;
+    let nh = 0; if (hid) for (let i = s; i <= e; i++) if (hid[i]) nh++;
+    const legsSeen = !hid || nh / (e - s + 1) < 0.3;
+    m.knee_range_deg = legsSeen ? m.knee_max_deg - m.knee_min_deg : NaN;
   }
   for (const when of ["turn", "start", "end"]) {
     if (!m[`legs_hidden_at_${when}`]) continue;

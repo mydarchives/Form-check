@@ -107,6 +107,7 @@ def build_series(lift: LiftSpec, bar: BarTrack | None, pose: P.PoseTrack | None,
         s = P.SIDE[scene.side]
         pt = {k: pose.point(v) for k, v in s.items()}
         pt["nose"] = pose.point(P.NOSE)
+        pt["ear"] = pose.point(P.L_EAR if scene.side == "left" else P.R_EAR)
         pt["shoulders"] = (pose.point(P.L_SHOULDER) + pose.point(P.R_SHOULDER)) / 2
         pt["hips"] = (pose.point(P.L_HIP) + pose.point(P.R_HIP)) / 2
         points = pt
@@ -142,6 +143,24 @@ def _at(a: np.ndarray | None, i: int) -> float:
     if a is None or i < 0 or i >= len(a):
         return float("nan")
     return float(a[i])
+
+
+def _med(a: np.ndarray, i: int, half: int) -> float:
+    w = a[max(0, i - half):i + half + 1]
+    return float(np.nanmedian(w)) if np.any(np.isfinite(w)) else float("nan")
+
+
+def _support_metrics(pts: dict, s: int, t: int, e: int, half: int) -> dict:
+    """Shoulder position in support lifts (dips):
+    shrug_ratio: ear-to-shoulder gap at the bottom / at the top (under 1 = shoulders creep up
+    toward the ears); shoulder_below_elbow_turn: how far the shoulder sinks below the elbow at
+    the bottom, as a fraction of the upper arm (positive = below)."""
+    gap = np.hypot(*(pts["ear"] - pts["shoulder"]).T)
+    top = _med(gap, s, half)
+    shrug = _med(gap, t, 2) / top if top and np.isfinite(top) else float("nan")
+    arm = np.nanmedian(np.hypot(*(pts["shoulder"][s:e + 1] - pts["elbow"][s:e + 1]).T))
+    drop = (pts["shoulder"][t, 1] - pts["elbow"][t, 1]) / arm if arm else float("nan")
+    return {"shrug_ratio": float(shrug), "shoulder_below_elbow_turn": float(drop)}
 
 
 def _most_open(a: np.ndarray | None, i: int, half: int) -> float:
@@ -222,6 +241,12 @@ def rep_metrics(rep: Rep, lift: LiftSpec, ser: Series, scene: Scene, fps: float)
         torso = np.nanmedian(np.linalg.norm(pts["shoulder"][s:e + 1] - pts["hip"][s:e + 1], axis=1))
         hx = pts["hips"][s:e + 1, 0]
         m["swing_ratio"] = float((np.nanmax(hx) - np.nanmin(hx)) / torso) if torso else np.nan
+        m.update(_support_metrics(pts, s, t, e, half))
+        # legs kicking: how much the knee bends and straightens during the rep
+        hid = ser.legs_hidden
+        legs_seen = hid is None or hid[s:e + 1].mean() < 0.3
+        m["knee_range_deg"] = (m.get("knee_max_deg", np.nan) - m.get("knee_min_deg", np.nan)
+                               if legs_seen else float("nan"))
     # don't report what the camera couldn't see
     for when in ("turn", "start", "end"):
         if m.get(f"legs_hidden_at_{when}"):
