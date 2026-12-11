@@ -2,7 +2,7 @@
 
 Lifting form analysis from one side-view phone video.
 
-**▶ Try it: [mydarchives.github.io/form-check](https://mydarchives.github.io/form-check/)**. It runs
+**▶ Try it: [mydarchives.github.io/Form-check](https://mydarchives.github.io/Form-check/)**. It runs
 in your browser, so your video is never uploaded.
 
 There are two versions of the same method:
