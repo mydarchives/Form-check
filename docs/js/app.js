@@ -75,7 +75,7 @@ $("export").addEventListener("click", async () => {
   btn.disabled = true;
   const rate = video.playbackRate;
   try {
-    const { blob, ext } = await exportVideo(video, last, (f) => { btn.textContent = `Recording… ${Math.round(f * 100)}%`; });
+    const { blob, ext } = await exportVideo(video, last, (f) => { btn.textContent = `Recording… ${Math.round(f * 100)}% · keep this screen open`; });
     const name = `${last.lift}-formcheck-${new Date().toISOString().slice(0, 10)}.${ext}`;
     const fileOut = new File([blob], name, { type: blob.type });
     window.__lastExport = { size: blob.size, type: blob.type, name };

@@ -62,13 +62,41 @@ export async function exportVideo(video, result, onProgress = () => {}) {
     if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
   };
   const ended = new Promise((res) => video.addEventListener("ended", res, { once: true }));
+
+  // The recorder captures the canvas in real time, so if playback stalls (phone busy,
+  // screen locked, app switched) it would record a frozen picture. Pause the recording
+  // whenever the video stops advancing and resume once it moves again; restart playback
+  // when the page comes back to the front.
+  let lastT = -1, lastMove = performance.now();
+  const canPause = typeof rec.pause === "function";
+  const watchdog = setInterval(() => {
+    const now = performance.now();
+    if (video.currentTime !== lastT) {
+      lastT = video.currentTime; lastMove = now;
+      if (canPause && rec.state === "paused") { drawFrame(); rec.resume(); }
+    } else if (canPause && rec.state === "recording" && now - lastMove > 150) {
+      rec.pause();
+    }
+  }, 50);
+  const onVisible = () => {
+    if (document.visibilityState === "visible" && video.paused && !video.ended) video.play().catch(() => {});
+  };
+  document.addEventListener("visibilitychange", onVisible);
+
   video.muted = true;
-  await video.play();
-  loop();
-  await ended;
-  drawFrame();
-  await new Promise((r) => setTimeout(r, 300)); // let the last frames reach the recorder
-  active = false;
+  try {
+    await video.play();
+    loop();
+    await ended;
+    clearInterval(watchdog);
+    if (canPause && rec.state === "paused") rec.resume();
+    drawFrame();
+    await new Promise((r) => setTimeout(r, 300)); // let the last frames reach the recorder
+  } finally {
+    clearInterval(watchdog);
+    document.removeEventListener("visibilitychange", onVisible);
+    active = false;
+  }
   rec.stop();
   await stopped;
   stream.getTracks().forEach((t) => t.stop());
