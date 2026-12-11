@@ -4,8 +4,9 @@ Each check earns points on a sliding scale: 1 at its target, 0.5 at the borderli
 line, 0 once it is as far past borderline as borderline is from the target, linear
 in between. Checks are weighted (lifts.WEIGHTS). Horizontal checks count less when
 the camera isn't side-on or was moving (horizontal_factor). The rep score is the
-weighted average over the checks that could be measured; if under half the check
-weight was measured, the rep gets no score.
+weighted average over the checks that could be measured. Every rep with at least one
+measured check gets a score; a confidence label (high / medium / low) says how much of the
+check weight was measured, so a score from a hard camera angle is still shown but flagged.
 
 The labels (on target / borderline / fix) use the same lines as before.
 """
@@ -15,7 +16,12 @@ import math
 
 from .lifts import Check, LiftSpec
 
-MIN_COVERAGE = 0.5
+HIGH_COVERAGE = 0.8
+MEDIUM_COVERAGE = 0.5
+
+
+def confidence(coverage: float) -> str:
+    return "high" if coverage >= HIGH_COVERAGE else "medium" if coverage >= MEDIUM_COVERAGE else "low"
 
 
 def evaluate(check: Check, value: float | None) -> str:
@@ -57,9 +63,11 @@ def score_rep(lift: LiftSpec, metrics: dict, horizontal_factor: float = 1.0) -> 
                         "status": evaluate(c, val), "points": p, "weight": w, "cue": c.cue})
     coverage = measured_w / total_w if total_w else 0.0
     measured = sum(1 for r in results if r["points"] is not None)
-    score = round(100 * got / possible) if possible and coverage >= MIN_COVERAGE else None
+    score = round(100 * got / possible) if possible else None
+    missing = [r["label"] for r in results if r["points"] is None]
     return {"score": score, "checks": results, "coverage": coverage,
-            "measured": measured, "n_checks": len(results)}
+            "confidence": confidence(coverage) if score is not None else None,
+            "measured": measured, "n_checks": len(results), "missing": missing}
 
 
 def main_fix(scored_reps: list[dict]) -> dict | None:

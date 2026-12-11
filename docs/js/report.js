@@ -20,13 +20,14 @@ export function renderHTML(r, vsHistory) {
   const s = r.set, su = r.speed_unit, tr = r.tracking, sc = r.scene;
   const cards = [];
   const cov = s.n_checks ? `${s.measured} of ${s.n_checks} checks measured` : "";
-  if (s.mean_score != null) cards.push(`<div class="card"><div class="big" style="color:${scoreColor(s.mean_score)}">${s.mean_score}</div><div class="lbl">Set score · ${cov}</div></div>`);
+  if (s.mean_score != null) cards.push(`<div class="card"><div class="big" style="color:${scoreColor(s.mean_score)}">${s.mean_score}</div><div class="lbl">Set score · ${s.confidence || "high"} confidence · ${cov}</div></div>`);
   else if (r.reps.length) cards.push(`<div class="card"><div class="big" style="color:#94a3b8">–</div><div class="lbl">No score · ${cov}</div></div>`);
   if (fin(s.best_mcv)) cards.push(`<div class="card"><div class="big">${f(s.best_mcv)}<small> ${su}</small></div><div class="lbl">Best rep speed</div></div>`);
   if (fin(s.velocity_loss_pct)) cards.push(`<div class="card"><div class="big">${f(s.velocity_loss_pct, 0)}<small>%</small></div><div class="lbl">Slow-down · ${s.effort_hint}</div></div>`);
   if (fin(s.mean_rom_m)) cards.push(`<div class="card"><div class="big">${f(s.mean_rom_m * 100, 0)}<small> cm</small></div><div class="lbl">Bar travel</div></div>`);
   let h = `<h2>${esc(title(r))}</h2><div class="cards">${cards.join("")}</div>`;
-  if (s.mean_score == null && r.reps.length) h += `<div class="fix na"><b>Why no score:</b> only ${s.measured} of ${s.n_checks} checks per rep could be measured, too few to score fairly. The measurements below still apply. ${s.measured < s.n_checks ? "Film so the hips and knees stay visible at the bottom (see Filming tips)." : ""}</div>`;
+  if (s.mean_score == null && r.reps.length) h += `<div class="fix na"><b>No score:</b> none of the checks could be measured from this video. The measurements below still apply.</div>`;
+  else if (s.missing && s.missing.length) h += `<div class="fix na"><b>${s.confidence === "low" ? "Low" : s.confidence === "medium" ? "Medium" : "High"} confidence:</b> not seen from this angle, so not in the score: ${esc(s.missing.join(", ").toLowerCase())}. The score covers the ${s.measured} of ${s.n_checks} checks that were measured.</div>`;
   if (r.main_fix) h += `<div class="fix"><b>Main fix: ${esc(r.main_fix.label)}.</b> ${esc(r.main_fix.cue)}</div>`;
   else if (r.reps.length) h += `<div class="fix ok"><b>Every check on target.</b></div>`;
 
@@ -63,14 +64,16 @@ export function renderHTML(r, vsHistory) {
     <li>Bar vs mid-foot uses the near plate, which lines up with the body only in a true side view; drift (change within a rep) holds up better than the absolute offset.</li>
     <li>Scale: ${sc.scale_source}${sc.m_per_px ? ` (${(sc.m_per_px * 1000).toFixed(2)} mm/px)` : ""}. Camera: ${sc.camera}.</li>
     <li>Not measured: spine rounding, movement out of the camera plane, grip/foot width.</li>
-    <li>Scoring: each check earns partial credit (full at its target, half at the borderline line) and is weighted by importance; a rep's score averages the checks that could be measured, and needs at least half of them${s.horizontal_weight && s.horizontal_weight !== 1 ? `. Forward/back checks count ×${s.horizontal_weight} for this camera` : ""}.</li></ul></details>`;
+    <li>Scoring: each check earns partial credit (full at its target, half at the borderline line) and is weighted by importance; a rep's score averages the checks that could be measured. Confidence is high when at least 80% of the check weight was measured, medium from 50%, otherwise low${s.horizontal_weight && s.horizontal_weight !== 1 ? `. Forward/back checks count ×${s.horizontal_weight} for this camera` : ""}.</li></ul></details>`;
   return h;
 }
 
 export function markdown(r, vsHistory) {
   const s = r.set, su = r.speed_unit, L = [`# ${title(r)}`, ""];
-  if (s.mean_score != null) L.push(`**Set score: ${s.mean_score}/100** (${s.measured} of ${s.n_checks} checks measured per rep)  `);
-  else if (r.reps.length) L.push(`**No score:** only ${s.measured} of ${s.n_checks} checks per rep could be measured, too few to score fairly.  `);
+  if (s.mean_score != null) {
+    L.push(`**Set score: ${s.mean_score}/100** (${s.confidence || "high"} confidence, ${s.measured} of ${s.n_checks} checks measured per rep)  `);
+    if (s.missing && s.missing.length) L.push(`Not seen from this angle, so not in the score: ${s.missing.join(", ").toLowerCase()}.  `);
+  } else if (r.reps.length) L.push(`**No score:** none of the checks could be measured.  `);
   if (fin(s.best_mcv)) L.push(`Speed: best ${f(s.best_mcv)} ${su}, last ${f(s.last_mcv)} ${su}, velocity loss ${f(s.velocity_loss_pct, 0)}% (${s.effort_hint})  `);
   if (r.main_fix) L.push(`**Main fix: ${r.main_fix.label}.** ${r.main_fix.cue}`);
   L.push("", "## Reps", "", "| # | Score | Travel | Mean speed | Peak speed | Up time | Down time |", "|---|---|---|---|---|---|---|");

@@ -13,7 +13,7 @@ from . import pose as P
 from .lifts import get_lift
 from .metrics import build_scene, build_series, rep_metrics, set_metrics
 from .reps import segment
-from .scoring import main_fix, score_rep
+from .scoring import main_fix, score_rep, confidence
 from .video import probe
 
 MIN_ROM_M = 0.08
@@ -154,8 +154,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         r.update(score_rep(spec, r, h_factor))
     if rep_rows and any(r["score"] is None for r in rep_rows):
         n = sum(r["score"] is None for r in rep_rows)
-        warnings.append(f"{n} rep{'s' if n > 1 else ''} not scored: fewer than half of the checks "
-                        "could be measured")
+        warnings.append(f"{n} rep{'s' if n > 1 else ''} not scored: no check could be measured")
     fix = main_fix(rep_rows)
     speed_unit = "m/s" if scene.m_per_px else "px/s"
 
@@ -182,6 +181,12 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         result["set"]["measured"] = round(sum(r["measured"] for r in rep_rows) / len(rep_rows), 1)
         result["set"]["n_checks"] = rep_rows[0]["n_checks"]
         result["set"]["horizontal_weight"] = h_factor
+        result["set"]["coverage"] = sum(r["coverage"] for r in rep_rows) / len(rep_rows)
+        result["set"]["confidence"] = (confidence(result["set"]["coverage"])
+                                       if scores else None)
+        missing = sorted({m for r in rep_rows for m in r["missing"]},
+                         key=lambda m: [c.label for c in spec.checks].index(m))
+        result["set"]["missing"] = missing
 
     # 5. history
     if history_csv:

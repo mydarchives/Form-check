@@ -2,10 +2,15 @@
 // Partial credit: 1 at target, 0.5 at the borderline line, 0 once as far past borderline
 // as borderline is from target, linear between. Weighted checks; horizontal checks count
 // less from an angled or moving camera (hFactor). Rep score = weighted average over the
-// measured checks; no score if under half the check weight was measured.
+// measured checks. Any rep with a measured check is scored; a confidence label (high /
+// medium / low) says how much of the check weight was measured.
 import { isFin } from "./signals.js";
 
-export const MIN_COVERAGE = 0.5;
+export const HIGH_COVERAGE = 0.8, MEDIUM_COVERAGE = 0.5;
+
+export function confidence(coverage) {
+  return coverage >= HIGH_COVERAGE ? "high" : coverage >= MEDIUM_COVERAGE ? "medium" : "low";
+}
 
 export function evaluate(check, value) {
   if (value === null || value === undefined || !isFin(value)) return "n/a";
@@ -34,8 +39,10 @@ export function scoreRep(lift, metrics, hFactor = 1) {
   });
   const coverage = totalW ? measuredW / totalW : 0;
   const measured = checks.filter((c) => c.points !== null).length;
-  const score = possible && coverage >= MIN_COVERAGE ? Math.round(100 * got / possible) : null;
-  return { score, checks, coverage, measured, n_checks: checks.length };
+  const score = possible ? Math.round(100 * got / possible) : null;
+  const missing = checks.filter((c) => c.points === null).map((c) => c.label);
+  return { score, checks, coverage, confidence: score === null ? null : confidence(coverage),
+           measured, n_checks: checks.length, missing };
 }
 
 export function mainFix(reps) {

@@ -25,12 +25,13 @@ def markdown(r: dict) -> str:
     s = r["set"]
     L = [f"# {r['lift'].title()}{w}: {len(r['reps'])} reps", ""]
     if s.get("mean_score") is not None:
-        cov = (f" ({s['measured']:g} of {s['n_checks']} checks measured per rep)"
+        cov = (f", {s['measured']:g} of {s['n_checks']} checks measured per rep"
                if s.get("n_checks") else "")
-        L.append(f"**Set score: {s['mean_score']}/100**{cov}  ")
+        L.append(f"**Set score: {s['mean_score']}/100** ({s.get('confidence', 'high')} confidence{cov})  ")
+        if s.get("missing"):
+            L.append(f"Not seen from this angle, so not in the score: {', '.join(s['missing']).lower()}.  ")
     elif r["reps"]:
-        L.append(f"**No score:** only {s.get('measured', 0):g} of {s.get('n_checks', 0)} checks per rep "
-                 "could be measured, too few to score fairly. The measurements below still apply.  ")
+        L.append("**No score:** none of the checks could be measured. The measurements below still apply.  ")
     if s.get("best_mcv") is not None:
         L.append(f"Speed: best {_f(s['best_mcv'])} {su}, last {_f(s['last_mcv'])} {su}, "
                  f"velocity loss {_f(s['velocity_loss_pct'], 0)}% ({s['effort_hint']})  ")
@@ -89,7 +90,9 @@ def markdown(r: dict) -> str:
                                          if sc['camera_ratio'] is not None else "") + ".",
           "- Not measured: spine rounding, bar speed out of the camera plane, grip/foot width.",
           "- Scoring: each check earns partial credit (full at target, half at the borderline "
-          "line), weighted by importance; the rep score averages the checks that were measured"
+          "line), weighted by importance; the rep score averages the checks that were measured, and "
+          "the confidence (high from 80% of the check weight, medium from 50%, else low) says how much "
+          "of the score could be checked"
           + (f"; forward/back checks count x{s['horizontal_weight']:g} for this camera"
              if s.get("horizontal_weight", 1) != 1 else "") + "."]
     if r["warnings"]:

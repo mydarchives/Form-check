@@ -1,6 +1,10 @@
 // Plate tracking and camera-motion estimation with OpenCV.js
 // (ports of formcheck/bar.py and formcheck/camera.py). `cv` is the OpenCV.js module.
 
+// The hands hold the bar, so the plate centre stays within about a radius of the wrists in
+// every barbell lift; 2.5 radii leaves room for pose noise (formcheck/bar.py MAX_HAND_DIST).
+const MAX_HAND_DIST = 2.5;
+
 export function makeGray(cv, imageData) {
   const rgba = cv.matFromImageData(imageData);
   const g = new cv.Mat();
@@ -95,7 +99,7 @@ function relocate(cv, gray, mag, r, near) {
     let sc = cov;
     if (near && Number.isFinite(near[0])) {
       const d = Math.hypot(x - near[0], y - near[1]) / r;
-      if (d > 4) continue;
+      if (d > MAX_HAND_DIST) continue;
       sc /= 1 + d;
     }
     if (sc > bestS) { bestS = sc; best = [x, y, cr]; }
@@ -162,7 +166,7 @@ export class PlateTracker {
     roi.delete();
     if (best) {
       const cx = best[0] + x0, cy = best[1] + y0, cr = best[2];
-      const strayed = hint && Number.isFinite(hint[0]) && Math.hypot(cx - hint[0], cy - hint[1]) > 4 * pr;
+      const strayed = hint && Number.isFinite(hint[0]) && Math.hypot(cx - hint[0], cy - hint[1]) > MAX_HAND_DIST * pr;
       if (strayed) this.lost = true;
       else if (Math.hypot(cx - this.px, cy - this.py) <= win) {
         this.xs[i] = cx; this.ys[i] = cy; this.rs[i] = cr;

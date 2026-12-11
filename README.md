@@ -117,9 +117,10 @@ Overrides, if auto-detection gets it wrong:
    Checks are weighted by importance (squat: depth 3, bar over mid-foot 2, chest and hips
    together 2, bar path 1.5, lockout 1). Forward/back checks count ×0.5 when the camera isn't
    side-on and ×0.75 when it moved. A rep's score is the weighted average of the checks that
-   were measured, and the report says how many that was ("3 of 5 checks measured"). If under
-   half the check weight was measured, the rep isn't scored: a number built mostly from the
-   least reliable checks would mislead. Thresholds and weights are in `formcheck/lifts.py`
+   were measured, and the report says how many that was ("3 of 5 checks measured") and which
+   ones weren't seen. Every rep with a measured check gets a score, with a confidence label:
+   high when at least 80% of the check weight was measured, medium from 50%, low below that.
+   So a hard camera angle still gives a score, flagged as less complete. Thresholds and weights are in `formcheck/lifts.py`
    (and `docs/js/lifts.js`).
 
 ## Accuracy notes

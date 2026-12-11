@@ -3,7 +3,7 @@ import { getLift } from "./lifts.js";
 import { buildScene, buildSeries, detectionRate, point, repMetrics, setMetrics, SIDE, visibleSide } from "./metrics.js";
 import { createPose, detect } from "./pose.js";
 import { segment } from "./reps.js";
-import { mainFix, scoreRep } from "./scoring.js";
+import { mainFix, scoreRep, confidence } from "./scoring.js";
 import { fillGaps, isFin, medianFilterFinite, nanMedian, smooth } from "./signals.js";
 import { blurred, CameraTracker, findSeed, gradMag, makeGray, PlateTracker } from "./tracker.js";
 import { FrameGrabber } from "./video.js";
@@ -207,7 +207,7 @@ export async function analyze(video, opts, progress = () => {}) {
   const hFactor = ["borderline", "not side-on"].includes(scene.camera_ok) ? 0.5 : camUsed ? 0.75 : 1;
   rows.forEach((r) => Object.assign(r, scoreRep(lift, r, hFactor)));
   const unscored = rows.filter((r) => r.score === null).length;
-  if (unscored) warnings.push(`${unscored} rep${unscored > 1 ? "s" : ""} not scored: fewer than half of the checks could be measured`);
+  if (unscored) warnings.push(`${unscored} rep${unscored > 1 ? "s" : ""} not scored: no check could be measured`);
   const hid = rows.map((r, k) => (r.legs_hidden_at_turn ? k + 1 : null)).filter(Boolean);
   if (hid.length) warnings.push(`hips/knees hidden (behind the plate or out of view) at the bottom of rep${hid.length > 1 ? "s" : ""} ${hid.join(", ")}: depth and leg angles there are not measured. Film from slightly further back or lower, or from the side where the plate doesn't cover the legs.`);
   const scores = rows.map((r) => r.score).filter((s) => s !== null);
@@ -216,6 +216,10 @@ export async function analyze(video, opts, progress = () => {}) {
     set.measured = Math.round(10 * rows.reduce((a, r) => a + r.measured, 0) / rows.length) / 10;
     set.n_checks = rows[0].n_checks;
     set.horizontal_weight = hFactor;
+    set.coverage = rows.reduce((a, r) => a + r.coverage, 0) / rows.length;
+    set.confidence = scores.length ? confidence(set.coverage) : null;
+    const order = lift.checks.map((c) => c.label);
+    set.missing = [...new Set(rows.flatMap((r) => r.missing))].sort((a, b) => order.indexOf(a) - order.indexOf(b));
   }
   progress("Done", 1);
 

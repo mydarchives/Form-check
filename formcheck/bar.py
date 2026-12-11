@@ -30,6 +30,11 @@ class BarTrack:
         return float(self.found.mean()) if len(self.found) else 0.0
 
 
+# The hands hold the bar, so the plate centre stays within about a radius of the wrists in
+# every barbell lift (wider grips on squats included); 2.5 leaves room for pose noise.
+MAX_HAND_DIST = 2.5
+
+
 def _gray(frame: np.ndarray) -> np.ndarray:
     g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     return cv2.medianBlur(g, 5)
@@ -103,7 +108,7 @@ def ring_coverage(mag: np.ndarray, x: float, y: float, r: float, n: int = 64) ->
 def relocate(frame: np.ndarray, r: float, near=None) -> tuple[float, float, float] | None:
     """Search the whole frame for a plate of about radius r (full ring edge, best wins).
     near: where the plate should be (the lifter's hands); far-away circles such as
-    ceiling lights are penalised and anything over 4 radii away is ignored."""
+    ceiling lights are penalised and anything over MAX_HAND_DIST radii away is ignored."""
     g = _gray(frame)
     mag = _grad_mag(g)
     best, best_s = None, 0.0
@@ -114,7 +119,7 @@ def relocate(frame: np.ndarray, r: float, near=None) -> tuple[float, float, floa
         sc = cov
         if near is not None and np.all(np.isfinite(near)):
             dist = np.hypot(x - near[0], y - near[1]) / r
-            if dist > 4:
+            if dist > MAX_HAND_DIST:
                 continue
             sc /= 1.0 + dist
         if sc > best_s:
@@ -130,7 +135,7 @@ def track_plate(info: VideoInfo, seed: tuple[float, float, float], progress=None
     frame is found by searching the whole frame, and after ~0.5 s of misses the plate
     is searched for again everywhere (camera moved, or someone walked in front).
     hint: (n, 2) per-frame position the plate should be near (the lifter's wrists);
-    a tracked circle that strays over 4 radii from it is dropped and searched for again."""
+    a tracked circle that strays over MAX_HAND_DIST radii from it is dropped and searched for again."""
     n = info.n_frames
     xs, ys, rs = (np.full(n, np.nan) for _ in range(3))
     px, py, pr = seed
@@ -173,7 +178,7 @@ def track_plate(info: VideoInfo, seed: tuple[float, float, float], progress=None
                 break
         if best is not None:
             cx, cy, cr = best[0] + x0, best[1] + y0, best[2]
-            strayed = h_i is not None and np.hypot(cx - h_i[0], cy - h_i[1]) > 4 * pr
+            strayed = h_i is not None and np.hypot(cx - h_i[0], cy - h_i[1]) > MAX_HAND_DIST * pr
             if strayed:
                 lost = True
             elif np.hypot(cx - px, cy - py) <= win:

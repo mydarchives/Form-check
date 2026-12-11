@@ -81,7 +81,7 @@ export class Panel {
     ctx.textAlign = "right";
     ctx.fillStyle = MUTED; ctx.font = F(600, 11); ctx.fillText(sc == null ? "NOT SCORED" : "SET SCORE", W - pad, y + 8 * u);
     ctx.fillStyle = sc == null ? MUTED : scoreColor(sc); ctx.font = F(900, 30); ctx.fillText(sc ?? "–", W - pad, y + 38 * u);
-    if (r.set.n_checks) { ctx.font = F(500, 10); ctx.fillStyle = MUTED; ctx.fillText(`${r.set.measured}/${r.set.n_checks} checks seen`, W - pad, y + 50 * u); }
+    if (r.set.n_checks) { ctx.font = F(500, 10); ctx.fillStyle = MUTED; ctx.fillText(`${r.set.confidence ? `${r.set.confidence} conf · ` : ""}${r.set.measured}/${r.set.n_checks} seen`, W - pad, y + 50 * u); }
     ctx.textAlign = "left";
     y += 62 * u;
 

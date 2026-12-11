@@ -80,15 +80,19 @@ def test_partial_credit_is_continuous():
     assert 100 > near > far
 
 
-def test_coverage_and_unscored_reps():
+def test_coverage_and_confidence():
     lift = get_lift("squat")
-    # only lockout (1) + bar path (1.5) of 9.5 measured: under half -> no score
+    # only lockout (1) + bar path (1.5) of 9.5 measured: still scored, low confidence
     r = score_rep(lift, {"knee_end_deg": 175, "drift_range_m": 0.02})
-    assert r["score"] is None and r["measured"] == 2 and r["coverage"] < 0.5
-    # add mid-foot (2) and hip timing (2): 6.5 of 9.5 -> scored
+    assert r["score"] == 100 and r["measured"] == 2 and r["confidence"] == "low"
+    assert "Depth (hip vs knee)" in r["missing"]
+    # add mid-foot (2) and hip timing (2): 6.5 of 9.5 -> medium
     r = score_rep(lift, {"knee_end_deg": 175, "drift_range_m": 0.02,
                          "bar_vs_midfoot_turn_m": 0.0, "lean_change_early_con_deg": 0})
-    assert r["score"] == 100 and r["measured"] == 4
+    assert r["score"] == 100 and r["measured"] == 4 and r["confidence"] == "medium"
+    # nothing measured -> no score
+    r = score_rep(lift, {})
+    assert r["score"] is None and r["confidence"] is None
 
 
 def test_horizontal_checks_count_less_from_a_bad_angle():
