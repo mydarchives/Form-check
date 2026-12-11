@@ -2,7 +2,7 @@
 import { getLift } from "./lifts.js";
 import { buildScene, buildSeries, detectionRate, point, repMetrics, setMetrics, SIDE, visibleSide } from "./metrics.js";
 import { createPose, detect } from "./pose.js";
-import { segment } from "./reps.js";
+import { HANGING, onBarMask, segment } from "./reps.js";
 import { mainFix, scoreRep, confidence } from "./scoring.js";
 import { fillGaps, isFin, medianFilterFinite, nanMedian, smooth } from "./signals.js";
 import { blurred, CameraTracker, findSeed, gradMag, makeGray, PlateTracker } from "./tracker.js";
@@ -186,11 +186,21 @@ export async function analyze(video, opts, progress = () => {}) {
   // 4. scene -> series -> reps (twice; the second pass knows when the lifter stands)
   const heightM = opts.heightCm ? opts.heightCm / 100 : null;
   let scene = buildScene(pose, bar, fps, null, heightM, opts.facing, opts.midfootPx);
-  let ser, reps, repWarn;
+  let ser, reps, repWarn, offBarS = 0;
   for (const pass of [1, 2]) {
     ser = buildSeries(lift, bar, pose, scene, fps);
     const minRom = scene.m_per_px ? MIN_ROM_M / scene.m_per_px : 0.05 * h;
-    ({ reps, warnings: repWarn } = segment(ser.y, fps, lift.rest, minRom, opts.reps || null));
+    let ySeg = ser.y;
+    offBarS = 0;
+    const p = ser.points;
+    if (HANGING.has(lift.name) && p.wrist) {
+      const on = onBarMask(p.wrist.y, p.shoulder.y, p.hip.y, fps);
+      if (on && on.some(Boolean)) {
+        ySeg = Array.from(ser.y, (v, i) => (on[i] ? v : NaN));
+        offBarS = on.filter((v) => !v).length / fps;
+      }
+    }
+    ({ reps, warnings: repWarn } = segment(ySeg, fps, lift.rest, minRom, opts.reps || null));
     if (pass === 1 && reps.length) {
       const standing = new Array(ser.y.length).fill(false);
       for (let i = 0; i < reps[0].start; i++) standing[i] = true;
@@ -200,6 +210,7 @@ export async function analyze(video, opts, progress = () => {}) {
     }
   }
   warnings.push(...repWarn, ...scene.notes);
+  if (offBarS >= 0.5) warnings.push(`ignored ${offBarS.toFixed(1)} s with the hands off the bar (getting on or off)`);
 
   const rows = reps.map((r) => repMetrics(r, lift, ser, scene, fps));
   const set = setMetrics(rows, scene.m_per_px);

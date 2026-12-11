@@ -105,8 +105,12 @@ Overrides, if auto-detection gets it wrong:
    of them, depth and leg angles for that moment are reported as "not seen" and not scored.
 5. **Scale**: plate > lifter height > an assumed 50 cm torso (marked as rough in the report).
 6. **Reps**: displacement from the rest position, with peaks found by prominence. Rep edges are
-   where motion starts or ends (4% of that rep's range). A second pass uses the standing frames
-   to place mid-foot.
+   where motion leaves the rest position and where it gets back to the same level (4% of that
+   rep's range); neighbouring reps split at the rest point between them. Pull-ups and muscle-ups
+   only count while the hands are on the bar (wrists at the bar's height), so jumping up and
+   climbing or dropping down aren't reps. Lockout and full-hang angles use the straightest
+   moment within 0.25 s of the rep's start or end. A second pass uses the standing frames to
+   place mid-foot.
 7. **Metrics for each rep**: range of motion, up/down time, mean/peak upward speed, bar drift,
    bar vs mid-foot, joint angles at start/turn/end, depth margin, how much the torso tips forward
    early in the lift (hips shooting up), chin over bar, swing.

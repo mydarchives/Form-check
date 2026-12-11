@@ -12,7 +12,7 @@ from . import history as H
 from . import pose as P
 from .lifts import get_lift
 from .metrics import build_scene, build_series, rep_metrics, set_metrics
-from .reps import segment
+from .reps import HANGING, on_bar_mask, segment
 from .scoring import main_fix, score_rep, confidence
 from .video import probe
 
@@ -124,7 +124,14 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         ser = build_series(spec, bar, pose, scene, info.fps)
         n = len(ser.y)
         min_rom_px = MIN_ROM_M / scene.m_per_px if scene.m_per_px else 0.05 * info.height
-        rep_list, rep_warn = segment(ser.y, info.fps, spec.rest, min_rom_px, reps)
+        y_seg, off_bar_s = ser.y, 0.0
+        if spec.name in HANGING and "wrist" in ser.points:
+            on = on_bar_mask(ser.points["wrist"][:, 1], ser.points["shoulder"][:, 1],
+                             ser.points["hip"][:, 1], info.fps)
+            if on is not None and on.any():
+                y_seg = np.where(on, ser.y, np.nan)
+                off_bar_s = float((~on).sum()) / info.fps
+        rep_list, rep_warn = segment(y_seg, info.fps, spec.rest, min_rom_px, reps)
         if pass_no == 1 and rep_list:
             standing = np.zeros(n, bool)
             standing[:rep_list[0].start] = True
@@ -134,6 +141,8 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
                 standing[:max(3, rep_list[0].start)] = True
             scene = build_scene(pose, bar, info.fps, standing, height_m, facing, midfoot_px)
     warnings += rep_warn + scene.notes
+    if off_bar_s >= 0.5:
+        warnings.append(f"ignored {off_bar_s:.1f} s with the hands off the bar (getting on or off)")
 
     # 4. metrics + scores
     rep_rows = [rep_metrics(r, spec, ser, scene, info.fps) for r in rep_list]

@@ -140,6 +140,13 @@ export function buildSeries(lift, bar, pose, scene, fps) {
 }
 
 const at = (a, i) => (a && i >= 0 && i < a.length ? a[i] : NaN);
+// largest angle within +-half frames of i: lockouts and full hangs are judged by the
+// straightest moment at the rest position, not one exact frame
+const mostOpen = (a, i, half) => {
+  if (!a || i < 0 || i >= a.length) return NaN;
+  const v = nanMax(a.slice(Math.max(0, i - half), i + half + 1));
+  return Number.isFinite(v) ? v : NaN;
+};
 
 export function repMetrics(rep, lift, ser, scene, fps) {
   const k = scene.m_per_px || NaN;
@@ -161,9 +168,11 @@ export function repMetrics(rep, lift, ser, scene, fps) {
     m.bar_vs_midfoot_start_m = (x[s] - scene.midfoot_x) * scene.facing * k;
     m.bar_vs_midfoot_turn_m = (x[t] - scene.midfoot_x) * scene.facing * k;
   }
+  const half = Math.max(1, Math.round(0.25 * fps));
   for (const j of ["knee", "hip", "elbow", "lean", "shin"]) {
     const a = ser.angles[j];
-    m[`${j}_start_deg`] = at(a, s); m[`${j}_turn_deg`] = at(a, t); m[`${j}_end_deg`] = at(a, e);
+    const restAt = ["knee", "hip", "elbow"].includes(j) ? (i) => mostOpen(a, i, half) : (i) => at(a, i);
+    m[`${j}_start_deg`] = restAt(s); m[`${j}_turn_deg`] = at(a, t); m[`${j}_end_deg`] = restAt(e);
     if (a) { const w = a.slice(s, e + 1); m[`${j}_min_deg`] = nanMin(w); m[`${j}_max_deg`] = nanMax(w); }
   }
   m.lean_range_deg = (m.lean_max_deg ?? NaN) - (m.lean_min_deg ?? NaN);

@@ -144,6 +144,15 @@ def _at(a: np.ndarray | None, i: int) -> float:
     return float(a[i])
 
 
+def _most_open(a: np.ndarray | None, i: int, half: int) -> float:
+    """Largest angle within +-half frames of i: a lockout or a full hang is judged by the
+    straightest moment at the rest position, not one exact frame."""
+    if a is None or i < 0 or i >= len(a):
+        return float("nan")
+    w = a[max(0, i - half):i + half + 1]
+    return float(np.nanmax(w)) if np.any(np.isfinite(w)) else float("nan")
+
+
 def rep_metrics(rep: Rep, lift: LiftSpec, ser: Series, scene: Scene, fps: float) -> dict:
     k = scene.m_per_px or float("nan")
     s, t, e = rep.start, rep.turn, rep.end
@@ -174,11 +183,13 @@ def rep_metrics(rep: Rep, lift: LiftSpec, ser: Series, scene: Scene, fps: float)
         m["bar_vs_midfoot_turn_m"] = (x[t] - scene.midfoot_x) * scene.facing * k
 
     A = ser.angles
+    half = max(1, int(round(0.25 * fps)))
     for j in ("knee", "hip", "elbow", "lean", "shin"):
         a = A.get(j)
-        m[f"{j}_start_deg"] = _at(a, s)
+        rest_at = _most_open if j in ("knee", "hip", "elbow") else (lambda a_, i, _h: _at(a_, i))
+        m[f"{j}_start_deg"] = rest_at(a, s, half)
         m[f"{j}_turn_deg"] = _at(a, t)
-        m[f"{j}_end_deg"] = _at(a, e)
+        m[f"{j}_end_deg"] = rest_at(a, e, half)
         if a is not None:
             w = a[s:e + 1]
             ok = np.isfinite(w)

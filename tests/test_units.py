@@ -114,3 +114,26 @@ def test_smooth_window_is_odd_at_low_fps():
     x = np.sin(np.linspace(0, 6, 60))
     y = smooth(x, 15.0, window_s=0.2)
     assert np.all(np.isfinite(y)) and np.max(np.abs(y - x)) < 0.05
+
+
+def test_pullup_getting_off_the_bar_is_not_a_rep():
+    from formcheck.reps import on_bar_mask
+    fps = 30
+    seg = lambda a, b, s: list(np.linspace(a, b, int(s * fps), endpoint=False))
+    # shoulders (y down): hang 540, three pulls to 360 (short pause before the third),
+    # then a step down with the hands still on the bar (shoulders 580), then hands off
+    sh = (seg(540, 540, 1) + seg(540, 360, 1.2) + seg(360, 540, 1) + seg(540, 540, 0.4)
+          + seg(540, 360, 1.2) + seg(360, 540, 1) + seg(540, 540, 0.2)
+          + seg(540, 360, 1.5) + seg(360, 540, 1) + seg(540, 540, 1)
+          + seg(540, 580, 1) + seg(580, 740, 1) + seg(740, 740, 3))
+    sh = np.array(sh)
+    n = len(sh)
+    off = n - int(4 * fps)
+    wrist = np.where(np.arange(n) < off, 330.0, sh + 150)
+    hip = sh + 230
+    on = on_bar_mask(wrist, sh, hip, fps)
+    assert on[:off].all() and not on[off + 5:].any()
+    reps, _ = segment(np.where(on, sh, np.nan), fps, "bottom", 50)
+    assert len(reps) == 3
+    for r in reps:  # every rep starts and ends at the hang, not partway up or stepping down
+        assert abs(sh[r.start] - 540) < 12 and abs(sh[r.end] - 540) < 12
