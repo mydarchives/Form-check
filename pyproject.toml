@@ -1,0 +1,18 @@
+[project]
+name = "formcheck"
+version = "0.1.0"
+description = "Lifting form analysis from a side-view video: body tracking + bar tracking, per-rep scores, overlay video"
+requires-python = ">=3.10"
+dependencies = ["mediapipe>=0.10.14", "opencv-python-headless>=4.8", "numpy>=1.24", "scipy>=1.10"]
+
+[project.optional-dependencies]
+test = ["pytest>=7"]
+
+[project.scripts]
+formcheck = "formcheck.cli:main"
+
+[tool.setuptools]
+packages = ["formcheck"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

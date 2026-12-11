@@ -1,0 +1,221 @@
+"""Scene setup (side, facing, mid-foot, scale, camera angle) and per-rep metrics."""
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from . import pose as P
+from .angles import joint_angle, lean_from_vertical
+from .bar import PLATE_DIAMETER_M, BarTrack
+from .lifts import LiftSpec
+from .reps import Rep
+from .signals import derivative
+
+ASSUMED_TORSO_M = 0.50   # shoulder-to-hip length of an average adult, rough fallback
+NOSE_HEIGHT_FRAC = 0.92  # nose height / standing height
+
+
+@dataclass
+class Scene:
+    side: str | None = None          # "left"/"right": side of the body facing the camera
+    facing: int = 1                  # +1 lifter faces image-right, -1 image-left
+    midfoot_x: float | None = None   # px
+    m_per_px: float | None = None
+    scale_source: str = "none"       # plate | height | torso (rough) | none
+    camera_ratio: float | None = None  # L/R shoulder+hip separation / torso; small = side-on
+    camera_ok: str = "unknown"       # good | borderline | not side-on | unknown
+    notes: list[str] = field(default_factory=list)
+
+
+def _nanmed(a):
+    a = np.asarray(a, float)
+    return float(np.nanmedian(a)) if np.any(np.isfinite(a)) else float("nan")
+
+
+def build_scene(pose: P.PoseTrack | None, bar: BarTrack | None, fps: float,
+                standing: np.ndarray | None = None, height_m: float | None = None,
+                facing: str | None = None, midfoot_px: float | None = None) -> Scene:
+    """standing: boolean mask of frames where the lifter is at rest (before the first rep)."""
+    sc = Scene()
+    have_pose = pose is not None and pose.detection_rate > 0.2
+    if have_pose:
+        sc.side = pose.visible_side()
+        s = P.SIDE[sc.side]
+        heel, toe = pose.point(s["heel"]), pose.point(s["foot"])
+        if facing is None:
+            sc.facing = 1 if _nanmed(toe[:, 0] - heel[:, 0]) >= 0 else -1
+        mask = standing if standing is not None and standing.any() else np.ones(len(heel), bool)
+        if midfoot_px is None:
+            # mid-foot ~ between the heel and the base of the toes, about 45% of the way
+            mf = heel[mask, 0] + 0.45 * (toe[mask, 0] - heel[mask, 0])
+            sc.midfoot_x = _nanmed(mf)
+        # camera angle: how far apart left/right shoulders and hips appear vs torso length
+        sh_sep = np.linalg.norm(pose.point(P.L_SHOULDER) - pose.point(P.R_SHOULDER), axis=1)
+        hp_sep = np.linalg.norm(pose.point(P.L_HIP) - pose.point(P.R_HIP), axis=1)
+        torso = np.linalg.norm(pose.point(s["shoulder"]) - pose.point(s["hip"]), axis=1)
+        ratio = _nanmed((sh_sep + hp_sep) / 2 / torso)
+        sc.camera_ratio = ratio
+        sc.camera_ok = "good" if ratio < 0.30 else "borderline" if ratio < 0.50 else "not side-on"
+        if sc.camera_ok != "good":
+            sc.notes.append(f"camera is {sc.camera_ok} (L/R separation {ratio:.2f} of torso); "
+                            "horizontal numbers (bar vs mid-foot, drift) are less reliable")
+    if facing is not None:
+        sc.facing = 1 if facing.lower().startswith("r") else -1
+    if midfoot_px is not None:
+        sc.midfoot_x = float(midfoot_px)
+
+    # scale
+    if bar is not None and bar.source == "plate" and np.isfinite(bar.radius_px):
+        sc.m_per_px = (PLATE_DIAMETER_M / 2) / bar.radius_px
+        sc.scale_source = "plate"
+    elif have_pose and height_m:
+        s = P.SIDE[sc.side]
+        mask = standing if standing is not None and standing.any() else np.ones(len(pose.xy), bool)
+        span = _nanmed(pose.point(s["heel"])[mask, 1] - pose.point(P.NOSE)[mask, 1])
+        if span > 0:
+            sc.m_per_px = height_m * NOSE_HEIGHT_FRAC / span
+            sc.scale_source = "height"
+    if sc.m_per_px is None and have_pose:
+        s = P.SIDE[sc.side]
+        torso = _nanmed(np.linalg.norm(pose.point(s["shoulder"]) - pose.point(s["hip"]), axis=1))
+        if torso > 0:
+            sc.m_per_px = ASSUMED_TORSO_M / torso
+            sc.scale_source = "torso (rough)"
+            sc.notes.append("no plate or height given: distances use an assumed 50 cm torso and "
+                            "may be off by 10-20%")
+    return sc
+
+
+@dataclass
+class Series:
+    """Per-frame signals used by metrics and the overlay."""
+    y: np.ndarray            # tracked point vertical px
+    x: np.ndarray            # tracked point horizontal px
+    vy: np.ndarray           # vertical speed, m/s (up positive) or px/s if no scale
+    angles: dict[str, np.ndarray]
+    points: dict[str, np.ndarray]
+
+
+def build_series(lift: LiftSpec, bar: BarTrack | None, pose: P.PoseTrack | None,
+                 scene: Scene, fps: float) -> Series:
+    n = len(bar.y) if bar is not None else len(pose.xy)
+    angles: dict[str, np.ndarray] = {}
+    points: dict[str, np.ndarray] = {}
+    if pose is not None and scene.side:
+        s = P.SIDE[scene.side]
+        pt = {k: pose.point(v) for k, v in s.items()}
+        pt["nose"] = pose.point(P.NOSE)
+        pt["shoulders"] = (pose.point(P.L_SHOULDER) + pose.point(P.R_SHOULDER)) / 2
+        pt["hips"] = (pose.point(P.L_HIP) + pose.point(P.R_HIP)) / 2
+        points = pt
+        angles = {
+            "knee": joint_angle(pt["hip"], pt["knee"], pt["ankle"]),
+            "hip": joint_angle(pt["shoulder"], pt["hip"], pt["knee"]),
+            "elbow": joint_angle(pt["shoulder"], pt["elbow"], pt["wrist"]),
+            "lean": lean_from_vertical(pt["shoulder"], pt["hip"]),
+            "shin": lean_from_vertical(pt["knee"], pt["ankle"]),
+        }
+    if lift.signal == "shoulders":
+        if "shoulders" not in points:
+            raise RuntimeError(f"{lift.name} needs body tracking, but no person was detected")
+        x, y = points["shoulders"][:, 0], points["shoulders"][:, 1]
+    else:
+        x, y = bar.x, bar.y
+    k = scene.m_per_px or 1.0
+    vy = -derivative(y, fps) * k
+    return Series(y=y, x=x, vy=vy, angles=angles, points=points)
+
+
+def _at(a: np.ndarray | None, i: int) -> float:
+    if a is None or i < 0 or i >= len(a):
+        return float("nan")
+    return float(a[i])
+
+
+def rep_metrics(rep: Rep, lift: LiftSpec, ser: Series, scene: Scene, fps: float) -> dict:
+    k = scene.m_per_px or float("nan")
+    s, t, e = rep.start, rep.turn, rep.end
+    y, x = ser.y, ser.x
+    m: dict[str, float] = {"start": s, "turn": t, "end": e,
+                           "t_start_s": s / fps, "t_end_s": e / fps}
+
+    # phases: concentric is the lifting half
+    if lift.rest == "top":
+        ecc, con = (s, t), (t, e)
+    else:
+        con, ecc = (s, t), (t, e)
+    rom_px = abs(y[t] - y[s])
+    m["rom_m"] = rom_px * k
+    m["ecc_time_s"] = (ecc[1] - ecc[0]) / fps
+    m["con_time_s"] = (con[1] - con[0]) / fps
+    con_rom = abs(y[con[1]] - y[con[0]]) * k
+    m["mean_con_vel"] = con_rom / m["con_time_s"] if m["con_time_s"] > 0 else float("nan")
+    seg = ser.vy[con[0]:con[1] + 1]
+    m["peak_con_vel"] = float(np.nanmax(seg)) if len(seg) and np.any(np.isfinite(seg)) else float("nan")
+
+    xs = x[s:e + 1]
+    m["drift_range_m"] = float(np.nanmax(xs) - np.nanmin(xs)) * k if np.any(np.isfinite(xs)) else float("nan")
+    m["touch_x_px"] = float(x[t])
+
+    if scene.midfoot_x is not None:
+        m["bar_vs_midfoot_start_m"] = (x[s] - scene.midfoot_x) * scene.facing * k
+        m["bar_vs_midfoot_turn_m"] = (x[t] - scene.midfoot_x) * scene.facing * k
+
+    A = ser.angles
+    for j in ("knee", "hip", "elbow", "lean", "shin"):
+        a = A.get(j)
+        m[f"{j}_start_deg"] = _at(a, s)
+        m[f"{j}_turn_deg"] = _at(a, t)
+        m[f"{j}_end_deg"] = _at(a, e)
+        if a is not None:
+            w = a[s:e + 1]
+            ok = np.isfinite(w)
+            m[f"{j}_min_deg"] = float(np.min(w[ok])) if ok.any() else float("nan")
+            m[f"{j}_max_deg"] = float(np.max(w[ok])) if ok.any() else float("nan")
+    m["lean_range_deg"] = m.get("lean_max_deg", np.nan) - m.get("lean_min_deg", np.nan)
+
+    pts = ser.points
+    if pts:
+        # depth: hip below knee, as a fraction of femur length (positive = below)
+        femur = np.linalg.norm(pts["hip"][t] - pts["knee"][t])
+        m["depth_margin"] = float((pts["hip"][t, 1] - pts["knee"][t, 1]) / femur) if femur else np.nan
+        # hips shooting: torso lean change over the first third of the concentric rise
+        c0, c1 = con
+        target = y[c0] + (y[c1] - y[c0]) / 3.0
+        seg_y = y[c0:c1 + 1]
+        hit = np.where((seg_y - target) * np.sign(y[c1] - y[c0]) >= 0)[0]
+        c_third = c0 + int(hit[0]) if len(hit) else (c0 + c1) // 2
+        m["lean_change_early_con_deg"] = _at(A.get("lean"), c_third) - _at(A.get("lean"), c0)
+        # chin over bar (pull-ups): nose above the wrists at the top, metres
+        m["nose_above_wrist_turn_m"] = float(pts["wrist"][t, 1] - pts["nose"][t, 1]) * k
+        # swing: horizontal travel of the hips relative to torso length
+        torso = np.nanmedian(np.linalg.norm(pts["shoulder"][s:e + 1] - pts["hip"][s:e + 1], axis=1))
+        hx = pts["hips"][s:e + 1, 0]
+        m["swing_ratio"] = float((np.nanmax(hx) - np.nanmin(hx)) / torso) if torso else np.nan
+    return m
+
+
+def set_metrics(reps: list[dict], m_per_px: float | None) -> dict:
+    """Cross-rep metrics; also fills rep-relative values (touch/rom consistency)."""
+    out: dict[str, float] = {}
+    if not reps:
+        return out
+    roms = np.array([r["rom_m"] for r in reps])
+    med_rom = np.nanmedian(roms)
+    touch = np.array([r["touch_x_px"] for r in reps])
+    med_touch = np.nanmedian(touch)
+    for r in reps:
+        r["rom_offset_frac"] = (r["rom_m"] - med_rom) / med_rom if med_rom else np.nan
+        r["touch_offset_m"] = (r["touch_x_px"] - med_touch) * (m_per_px or np.nan)
+    v = np.array([r["mean_con_vel"] for r in reps])
+    if np.any(np.isfinite(v)):
+        best = np.nanmax(v[:2]) if len(v) >= 2 else v[0]
+        out["best_mcv"] = float(best)
+        out["last_mcv"] = float(v[-1])
+        out["velocity_loss_pct"] = float(100 * (best - v[-1]) / best) if best > 0 else np.nan
+        vl = out["velocity_loss_pct"]
+        out["effort_hint"] = ("easy" if vl < 10 else "moderate" if vl < 20 else
+                              "hard" if vl < 35 else "near failure")
+    out["mean_rom_m"] = float(med_rom)
+    return out

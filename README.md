@@ -1,0 +1,97 @@
+# formcheck
+
+Lifting form analysis from one side-view phone video. It combines:
+
+- **Body tracking** (MediaPipe Pose, 33 landmarks/frame): knee, hip and elbow angles, torso lean,
+  depth, mid-foot position, facing direction, camera-angle check.
+- **Bar tracking** (weight-plate detection): bar path, range of motion, speed for each rep. The plate
+  (45 cm) also sets the scale in metres.
+
+It finds the reps itself, measures each one, scores it against checks for that lift, renders an
+annotated video, and compares with your past sessions.
+
+Supported: `squat`, `deadlift`, `bench`, `press`, `row`, `pullup`, `dip`, `muscleup`
+(plus aliases such as "back squat", "ohp", "chin-up").
+
+## Setup
+
+```bash
+python -m venv .venv && . .venv/bin/activate
+pip install -e '.[test]'
+mkdir -p models && curl -L -o models/pose_landmarker_full.task \
+  https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_full/float16/latest/pose_landmarker_full.task
+# headless Linux also needs: apt-get install -y libegl1 libgles2
+```
+
+## Use
+
+```bash
+formcheck squat.mp4 --lift squat --weight 225 --reps 5 --history lift_results.csv
+```
+
+Outputs go to `squat_formcheck/`:
+- `overlay.mp4`: skeleton, bar path, live bar speed, each rep's score, and a cue after each rep
+- `report.md`: set score, the main fix, a rep table, a check-by-check grid, the comparison with
+  your last session, and how each number was measured
+- `result.json`: every metric for each rep (for apps and dashboards)
+
+`--history` compares with the latest earlier session of the same lift (same weight first), then
+adds this session's rows to the CSV.
+
+Overrides, if auto-detection gets it wrong:
+
+| Flag | Use when |
+|---|---|
+| `--seed x,y,r` | the wrong circle was picked as the plate |
+| `--plate-cm 35` | the plates aren't 45 cm (e.g. 10 kg / 25 lb) |
+| `--height-cm 180` | no plate is visible (pull-ups, dips): sets the scale from your height |
+| `--facing left/right`, `--midfoot-px` | the facing direction or mid-foot is wrong |
+| `--reps N` | unracking/walkout gets counted as a rep |
+
+## Pipeline
+
+1. **Body tracking**: every frame (downscaled to 960 px), gaps under 0.25 s filled, then smoothed.
+   The side with higher landmark visibility is used for angles.
+2. **Plate**: Hough circles on sampled frames. Candidates are ranked by (a) how often they show up
+   at the same size, (b) how much of the ring has a clear edge (texture only makes partial arcs),
+   and (c) whether they move (a stored plate or a wall clock doesn't). The plate size must fit the
+   lifter's torso length. Then it is tracked frame by frame in a search window, and the radius is
+   refined by measuring the outer edge along 64 rays (Hough radii run about 5% small). If the
+   plate is lost in more than half the frames, the wrists stand in for the bar.
+3. **Scale**: plate > lifter height > an assumed 50 cm torso (marked as rough in the report).
+4. **Reps**: displacement from the rest position, with peaks found by prominence. Rep edges are
+   where motion starts or ends (4% of that rep's range). A second pass uses the standing frames
+   to place mid-foot.
+5. **Metrics for each rep**: range of motion, up/down time, mean/peak upward speed, bar drift,
+   bar vs mid-foot, joint angles at start/turn/end, depth margin, how much the torso tips forward
+   early in the lift (hips shooting up), chin over bar, swing.
+6. **Set metrics**: velocity loss (best of the first two reps vs the last) → effort hint
+   (easy / moderate / hard / near failure).
+7. **Scoring**: each check is on target (1), borderline (0.5) or fix (0); rep score = mean × 100.
+   The thresholds are in `formcheck/lifts.py`, one list per lift. Edit them to suit your
+   coaching.
+
+## Accuracy notes
+
+- Angles are 2-D from one camera: good to roughly ±5° on a clean side view. The report warns when
+  the camera isn't side-on, because horizontal numbers suffer most.
+- Spine rounding, grip and stance width, and anything out of the camera plane are not measured.
+- Velocity loss as an effort signal assumes the same lift, load and setup.
+
+## Tests
+
+```bash
+pytest -q
+```
+
+Unit tests cover angles, rep segmentation and scoring. Video tests cover synthetic plate videos
+with known range of motion, including a stationary decoy plate, motion blur and noise. The
+end-to-end test uses a real photo of a person (MediaPipe's sample image) moved up and down with a
+plate attached.
+
+## Roadmap
+
+- Web app: upload → overlay + report, plus a progress dashboard from the history CSV
+- Front-view mode: knee cave and bar tilt
+- On-phone real-time mode with audio cues
+- Better 3-D angles from MediaPipe world landmarks when the camera is off-axis

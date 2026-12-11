@@ -1,0 +1,166 @@
+"""End-to-end analysis: video in, metrics + scores + overlay + report out."""
+from __future__ import annotations
+
+import json
+import math
+import os
+
+import numpy as np
+
+from . import bar as B
+from . import history as H
+from . import pose as P
+from .lifts import get_lift
+from .metrics import build_scene, build_series, rep_metrics, set_metrics
+from .reps import segment
+from .scoring import main_fix, score_rep
+from .video import probe
+
+MIN_ROM_M = 0.08
+
+
+def _log(msg, verbose):
+    if verbose:
+        print(msg, flush=True)
+
+
+def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb",
+            reps: int | None = None, height_cm: float | None = None, facing: str | None = None,
+            midfoot_px: float | None = None, seed: tuple[float, float, float] | None = None,
+            plate_cm: float = 45.0, out_dir: str | None = None, use_pose: bool = True,
+            render: bool = True, history_csv: str | None = None, session_date: str | None = None,
+            model_path: str = P.DEFAULT_MODEL, verbose: bool = True) -> dict:
+    spec = get_lift(lift)
+    info = probe(video)
+    out_dir = out_dir or os.path.splitext(video)[0] + "_formcheck"
+    os.makedirs(out_dir, exist_ok=True)
+    warnings: list[str] = []
+    _log(f"{os.path.basename(video)}: {info.width}x{info.height} @ {info.fps:.1f} fps, "
+         f"{info.n_frames} frames", verbose)
+
+    # 1. body tracking
+    pose = None
+    if use_pose:
+        if os.path.exists(model_path):
+            _log("tracking body...", verbose)
+            raw = P.track_pose(info, model_path)
+            _log(f"  person found in {raw.detection_rate:.0%} of frames", verbose)
+            if raw.detection_rate > 0.2:
+                pose = P.smooth_pose(raw, info.fps)
+            else:
+                warnings.append("person not detected in most frames: no joint angles")
+        else:
+            warnings.append(f"pose model missing ({model_path}): joint angles skipped")
+
+    # 2. bar tracking
+    bar = None
+    if spec.signal == "bar":
+        side = pose.visible_side() if pose else None
+        wrist = pose.point(P.SIDE[side]["wrist"]) if pose else None
+        hint = np.nanmedian(wrist, axis=0) if wrist is not None else None
+        r_range = None
+        if pose is not None:
+            # a 45 cm plate's radius is roughly 0.3-0.65x the shoulder-hip length
+            torso = np.nanmedian(np.linalg.norm(pose.point(P.SIDE[side]["shoulder"])
+                                                - pose.point(P.SIDE[side]["hip"]), axis=1))
+            if np.isfinite(torso):
+                r_range = (0.25 * torso, 0.75 * torso)
+        _log("finding the plate...", verbose)
+        s = seed or B.find_seed(info, hint_xy=hint, r_range=r_range)
+        if s is not None:
+            _log(f"  plate at ({s[0]:.0f}, {s[1]:.0f}) r={s[2]:.0f}px; tracking...", verbose)
+            bar = B.track_plate(info, s)
+            _log(f"  plate detected in {bar.hit_rate:.0%} of frames", verbose)
+            if bar.hit_rate < 0.5 and wrist is not None:
+                warnings.append(f"plate only tracked in {bar.hit_rate:.0%} of frames: "
+                                "using the wrists as the bar instead")
+                bar = B.from_wrists(wrist, info.fps)
+        elif wrist is not None:
+            warnings.append("no plate found: using the wrists as the bar (no plate scale)")
+            bar = B.from_wrists(wrist, info.fps)
+        else:
+            raise RuntimeError("could not find a plate or a person to track")
+        if bar.source == "plate" and plate_cm != 45.0:
+            bar.r = bar.r * 45.0 / plate_cm  # so the 45 cm scale constant stays right
+        if bar.source == "plate" and pose is not None:
+            torso = np.nanmedian(np.linalg.norm(pose.point(P.SIDE[side]["shoulder"])
+                                                - pose.point(P.SIDE[side]["hip"]), axis=1))
+            ratio = bar.radius_px / torso
+            if not 0.25 < ratio < 0.75:
+                warnings.append(f"plate radius is {ratio:.2f}x torso length; if it isn't a "
+                                "45 cm plate pass --plate-cm, distances scale with it")
+
+    height_m = height_cm / 100 if height_cm else None
+
+    # 3. scene -> series -> reps, twice: the second pass knows when the lifter is standing
+    scene = build_scene(pose, bar, info.fps, None, height_m, facing, midfoot_px)
+    for pass_no in (1, 2):
+        ser = build_series(spec, bar, pose, scene, info.fps)
+        n = len(ser.y)
+        min_rom_px = MIN_ROM_M / scene.m_per_px if scene.m_per_px else 0.05 * info.height
+        rep_list, rep_warn = segment(ser.y, info.fps, spec.rest, min_rom_px, reps)
+        if pass_no == 1 and rep_list:
+            standing = np.zeros(n, bool)
+            standing[:rep_list[0].start] = True
+            for a, b in zip(rep_list[:-1], rep_list[1:]):
+                standing[a.end:b.start] = True
+            if standing.sum() < 3:
+                standing[:max(3, rep_list[0].start)] = True
+            scene = build_scene(pose, bar, info.fps, standing, height_m, facing, midfoot_px)
+    warnings += rep_warn + scene.notes
+
+    # 4. metrics + scores
+    rep_rows = [rep_metrics(r, spec, ser, scene, info.fps) for r in rep_list]
+    set_m = set_metrics(rep_rows, scene.m_per_px)
+    for r in rep_rows:
+        r.update(score_rep(spec, r))
+    fix = main_fix(rep_rows)
+    speed_unit = "m/s" if scene.m_per_px else "px/s"
+
+    result = {
+        "video": video, "lift": spec.name, "weight": weight, "unit": unit,
+        "fps": info.fps, "frames": info.n_frames,
+        "tracking": {
+            "pose_detection_rate": pose.detection_rate if pose else 0.0,
+            "bar_source": bar.source if bar else spec.signal,
+            "bar_hit_rate": bar.hit_rate if bar else None,
+            "plate_radius_px": bar.radius_px if bar else None,
+        },
+        "scene": {"side": scene.side, "facing": "right" if scene.facing > 0 else "left",
+                  "midfoot_x_px": scene.midfoot_x, "m_per_px": scene.m_per_px,
+                  "scale_source": scene.scale_source, "camera_ratio": scene.camera_ratio,
+                  "camera": scene.camera_ok},
+        "set": set_m, "main_fix": fix, "reps": rep_rows, "warnings": warnings,
+        "speed_unit": speed_unit,
+    }
+    scores = [r["score"] for r in rep_rows if r["score"] is not None]
+    result["set"]["mean_score"] = round(sum(scores) / len(scores)) if scores else None
+
+    # 5. history
+    if history_csv:
+        result["vs_history"] = H.compare(H.load(history_csv), result)
+        H.append(history_csv, H.rows_for(result, session_date))
+
+    # 6. outputs
+    if render:
+        from .overlay import render as render_video
+        _log("rendering overlay...", verbose)
+        result["overlay"] = render_video(info, os.path.join(out_dir, "overlay.mp4"), spec.name,
+                                         ser, rep_rows, pose, scene.midfoot_x, speed_unit)
+    with open(os.path.join(out_dir, "result.json"), "w") as f:
+        json.dump(result, f, indent=2, default=_json_default)
+    from .report import markdown
+    with open(os.path.join(out_dir, "report.md"), "w") as f:
+        f.write(markdown(result))
+    result["out_dir"] = out_dir
+    return result
+
+
+def _json_default(o):
+    if isinstance(o, (np.floating, np.integer)):
+        o = o.item()
+    if isinstance(o, float) and not math.isfinite(o):
+        return None
+    if isinstance(o, np.ndarray):
+        return o.tolist()
+    return str(o)

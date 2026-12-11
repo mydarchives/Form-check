@@ -1,0 +1,81 @@
+"""Human-readable markdown summary of an analysis result."""
+from __future__ import annotations
+
+import math
+
+UNIT_FMT = {"m": lambda v: f"{v * 100:+.1f} cm", "deg": lambda v: f"{v:.0f}°",
+            "femur": lambda v: f"{v * 100:+.0f}% femur", "frac": lambda v: f"{v * 100:+.0f}%",
+            "torso": lambda v: f"{v:.2f}× torso"}
+MARK = {"on target": "✅", "borderline": "🟡", "fix": "❌", "n/a": "–"}
+
+
+def _f(v, nd=2):
+    return "–" if v is None or (isinstance(v, float) and not math.isfinite(v)) else f"{v:.{nd}f}"
+
+
+def fmt_value(v, unit):
+    if v is None or (isinstance(v, float) and not math.isfinite(v)):
+        return "–"
+    return UNIT_FMT.get(unit, lambda x: f"{x:.2f}")(v)
+
+
+def markdown(r: dict) -> str:
+    su = r["speed_unit"]
+    w = f" @ {r['weight']:g} {r['unit']}" if r.get("weight") else ""
+    s = r["set"]
+    L = [f"# {r['lift'].title()}{w}: {len(r['reps'])} reps", ""]
+    if s.get("mean_score") is not None:
+        L.append(f"**Set score: {s['mean_score']}/100**  ")
+    if s.get("best_mcv") is not None:
+        L.append(f"Speed: best {_f(s['best_mcv'])} {su}, last {_f(s['last_mcv'])} {su}, "
+                 f"velocity loss {_f(s['velocity_loss_pct'], 0)}% ({s['effort_hint']})  ")
+    if r.get("main_fix"):
+        L.append(f"**Main fix: {r['main_fix']['label']}.** {r['main_fix']['cue']}")
+    L.append("")
+
+    L += ["## Reps", "", "| # | Score | ROM | Mean speed | Peak speed | Up time | Down time |",
+          "|---|---|---|---|---|---|---|"]
+    for n, x in enumerate(r["reps"], 1):
+        L.append(f"| {n} | {x['score'] if x['score'] is not None else '–'} | "
+                 f"{_f(x['rom_m'] * 100, 0)} cm | {_f(x['mean_con_vel'])} {su} | "
+                 f"{_f(x['peak_con_vel'])} {su} | {_f(x['con_time_s'])} s | {_f(x['ecc_time_s'])} s |")
+    L.append("")
+
+    if r["reps"]:
+        checks = r["reps"][0]["checks"]
+        L += ["## Checks", "", "| Check | " + " | ".join(f"Rep {i}" for i in range(1, len(r['reps']) + 1)) + " |",
+              "|---|" + "---|" * len(r["reps"])]
+        for ci, c in enumerate(checks):
+            cells = []
+            for x in r["reps"]:
+                cc = x["checks"][ci]
+                cells.append(f"{MARK[cc['status']]} {fmt_value(cc['value'], cc['unit'])}")
+            L.append(f"| {c['label']} | " + " | ".join(cells) + " |")
+        L.append("")
+
+    vh = r.get("vs_history")
+    if vh:
+        tag = "same weight" if vh["same_weight"] else f"at {vh['weight']}"
+        L += [f"## Compared with {vh['date']} ({tag})", ""]
+        names = {"score": ("Score", 0), "mean_con_vel": (f"Mean speed ({su})", 2),
+                 "drift_range_m": ("Bar drift (m)", 3), "depth_margin": ("Depth (femur)", 2),
+                 "lean_turn_deg": ("Torso lean at turn (°)", 0)}
+        for k, ch in vh["changes"].items():
+            nm, nd = names[k]
+            L.append(f"- {nm}: {_f(ch['before'], nd)} → {_f(ch['now'], nd)} ({ch['delta']:+.{nd}f})")
+        L.append("")
+
+    sc, tr = r["scene"], r["tracking"]
+    L += ["## How this was measured", "",
+          f"- Body tracking (MediaPipe): person found in {tr['pose_detection_rate']:.0%} of frames; "
+          f"angles from the {sc['side'] or '–'} side, lifter facing {sc['facing']}. "
+          "2-D angles from one camera, typically within about ±5° on a clean side view.",
+          f"- Bar: {tr['bar_source']}" + (f", detected in {tr['bar_hit_rate']:.0%} of frames"
+                                          if tr.get('bar_hit_rate') is not None else "") + ".",
+          f"- Scale: {sc['scale_source']}" + (f" ({sc['m_per_px'] * 1000:.2f} mm/px)" if sc['m_per_px'] else "") + ".",
+          f"- Camera: {sc['camera']}" + (f" (L/R separation {sc['camera_ratio']:.2f} of torso)"
+                                         if sc['camera_ratio'] is not None else "") + ".",
+          "- Not measured: spine rounding, bar speed out of the camera plane, grip/foot width."]
+    if r["warnings"]:
+        L += ["", "## Warnings", ""] + [f"- {w}" for w in r["warnings"]]
+    return "\n".join(L) + "\n"
