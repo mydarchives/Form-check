@@ -1,0 +1,227 @@
+// End-to-end analysis in the browser (port of formcheck/pipeline.py).
+import { getLift } from "./lifts.js";
+import { buildScene, buildSeries, detectionRate, point, repMetrics, setMetrics, SIDE, visibleSide } from "./metrics.js";
+import { createPose, detect } from "./pose.js";
+import { segment } from "./reps.js";
+import { mainFix, scoreRep } from "./scoring.js";
+import { fillGaps, isFin, medianFilterFinite, nanMedian, smooth } from "./signals.js";
+import { blurred, CameraTracker, findSeed, gradMag, makeGray, PlateTracker } from "./tracker.js";
+import { FrameGrabber } from "./video.js";
+
+const MIN_ROM_M = 0.08;
+let landmarker = null;
+
+export async function getCv() {
+  let cv = window.cv;
+  if (!cv) throw new Error("OpenCV.js failed to load");
+  if (cv instanceof Promise) cv = await cv;
+  if (!cv.Mat) await new Promise((r) => { cv.onRuntimeInitialized = r; });
+  window.cv = cv;
+  return cv;
+}
+
+function smoothPose(pose, fps) {
+  const { n } = pose, xy = new Float64Array(pose.xy.length), gap = Math.floor(0.25 * fps);
+  for (let j = 0; j < 33; j++) for (let c = 0; c < 2; c++) {
+    const col = new Float64Array(n);
+    for (let i = 0; i < n; i++) col[i] = pose.xy[(i * 33 + j) * 2 + c];
+    const s = smooth(fillGaps(col, gap), fps, 0.2);
+    for (let i = 0; i < n; i++) xy[(i * 33 + j) * 2 + c] = s[i];
+  }
+  return { n, xy, vis: pose.vis };
+}
+
+function makeBar(xs, ys, rs, fps, source) {
+  const gap = Math.floor(0.3 * fps);
+  const x = smooth(fillGaps(xs, gap), fps), y = smooth(fillGaps(ys, gap), fps);
+  const found = Array.from(xs, isFin);
+  return { x, y, r: rs, found, source, raw: { xs, ys, rs },
+           radius_px: nanMedian(rs), hit_rate: found.filter(Boolean).length / found.length };
+}
+
+function torsoLen(pose, side) {
+  const a = point(pose, SIDE[side].shoulder), b = point(pose, SIDE[side].hip);
+  return nanMedian(Float64Array.from(a.x, (_, i) => Math.hypot(a.x[i] - b.x[i], a.y[i] - b.y[i])));
+}
+
+export async function analyze(video, opts, progress = () => {}) {
+  const lift = getLift(opts.lift);
+  const fps = opts.fps || 30;
+  const cv = await getCv();
+  progress("Loading body tracking model…", 0);
+  if (!landmarker) landmarker = await createPose();
+  const grab = new FrameGrabber(video, opts.maxSide || 960);
+  const { w, h } = grab;
+  const n = Math.max(1, Math.floor(video.duration * fps));
+  const warnings = [];
+  let ts = (performance.now() | 0) * 10; // VIDEO mode needs increasing timestamps across runs
+
+  // 1. quick look at 24 frames: where is the lifter, which circle is the plate
+  progress("Finding the lifter and the plate…", 0);
+  const samples = [], sPose = [];
+  const nS = Math.min(24, n);
+  for (let k = 0; k < nS; k++) {
+    const i = Math.floor((k * (n - 1)) / Math.max(1, nS - 1));
+    const img = await grab.grab(i, fps);
+    const p = detect(landmarker, grab.canvas, w, h, (ts += 1000));
+    if (p) sPose.push(p);
+    if (lift.signal === "bar") {
+      const g = makeGray(cv, img), b = blurred(cv, g);
+      samples.push({ gray: b, mag: gradMag(cv, b) });
+      g.delete();
+    }
+    progress(null, 0.05 * (k + 1) / nS);
+  }
+  let seed = null;
+  if (lift.signal === "bar") {
+    let hint = null, rRange = null;
+    if (sPose.length) {
+      const sp = { n: sPose.length, xy: new Float64Array(sPose.length * 66), vis: new Float64Array(sPose.length * 33) };
+      sPose.forEach((p, k) => { sp.xy.set(p.xy, k * 66); sp.vis.set(p.vis, k * 33); });
+      const side = visibleSide(sp), wr = point(sp, SIDE[side].wrist);
+      hint = [nanMedian(wr.x), nanMedian(wr.y)];
+      const t = torsoLen(sp, side);
+      if (isFin(t)) rRange = [0.25 * t, 0.75 * t];
+    }
+    seed = opts.seed || findSeed(cv, samples, hint, rRange, Math.min(w, h));
+    samples.forEach((s) => s.gray.delete());
+  }
+
+  // 2. every frame: body, plate, camera
+  const raw = { n, xy: new Float64Array(n * 66).fill(NaN), vis: new Float64Array(n * 33) };
+  const plate = seed ? new PlateTracker(cv, seed, fps, n) : null;
+  const cam = opts.stabilize === false ? null : new CameraTracker(cv, n, Math.min(1, 640 / Math.max(w, h)));
+  const wristHist = [];
+  let sideGuess = null;
+  const t0 = performance.now();
+  for (let i = 0; i < n; i++) {
+    const img = await grab.grab(i, fps);
+    const p = detect(landmarker, grab.canvas, w, h, (ts += Math.round(1000 / fps)));
+    let box = null, hint = null;
+    if (p) {
+      raw.xy.set(p.xy, i * 66); raw.vis.set(p.vis, i * 33);
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (let j = 0; j < 33; j++) { const x = p.xy[2 * j], y = p.xy[2 * j + 1];
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+      const bw = x1 - x0, bh = y1 - y0;
+      box = [x0 - 0.25 * bw, y0 - 0.25 * bh, x1 + 0.25 * bw, y1 + 0.25 * bh];
+      if (!sideGuess) sideGuess = (p.vis[11] + p.vis[23] + p.vis[25]) >= (p.vis[12] + p.vis[24] + p.vis[26]) ? "left" : "right";
+      const wj = SIDE[sideGuess].wrist;
+      wristHist.push([p.xy[2 * wj], p.xy[2 * wj + 1]]);
+      if (wristHist.length > fps) wristHist.shift();
+      // wrists are noisy (hands behind the head): use the median of the last second
+      hint = [nanMedian(wristHist.map((q) => q[0])), nanMedian(wristHist.map((q) => q[1]))];
+    }
+    const g = makeGray(cv, img);
+    let b = null;
+    if (plate) {
+      b = blurred(cv, g);
+      plate.step(i, b, g, () => gradMag(cv, b), hint);
+    }
+    if (cam) {
+      const pl = plate && isFin(plate.xs[i]) ? [plate.xs[i], plate.ys[i], plate.rs[i]] : null;
+      cam.step(i, g, box, pl);
+    }
+    g.delete(); if (b) b.delete();
+    const el = (performance.now() - t0) / 1000, left = (el / (i + 1)) * (n - i - 1);
+    progress(`Analyzing frame ${i + 1} of ${n} · about ${Math.ceil(left)} s left`, 0.05 + 0.9 * (i + 1) / n);
+  }
+  if (cam) cam.finish();
+
+  // 3. tracks
+  progress("Measuring reps…", 0.96);
+  let pose = null, poseDraw = null;
+  const rate = detectionRate(raw);
+  if (rate > 0.2) pose = poseDraw = smoothPose(raw, fps);
+  else warnings.push("person not detected in most frames: no joint angles");
+  const side = pose ? visibleSide(pose) : null;
+  let bar = null;
+  if (lift.signal === "bar") {
+    const wrist = pose ? point(pose, SIDE[side].wrist) : null;
+    if (plate) {
+      const r = plate.result();
+      bar = makeBar(r.xs, r.ys, r.rs, fps, "plate");
+      if (bar.hit_rate < 0.5 && wrist) {
+        warnings.push(`plate only tracked in ${Math.round(100 * bar.hit_rate)}% of frames: using the wrists as the bar instead`);
+        bar = makeBar(wrist.x, wrist.y, new Float64Array(n).fill(NaN), fps, "wrist");
+      }
+    } else if (wrist) {
+      warnings.push("no plate found: using the wrists as the bar (no plate scale)");
+      bar = makeBar(wrist.x, wrist.y, new Float64Array(n).fill(NaN), fps, "wrist");
+    } else throw new Error("Couldn't find a plate or a person to track.");
+    if (bar.source === "plate" && opts.plateCm && opts.plateCm !== 45) {
+      const k = 45 / opts.plateCm;
+      bar = makeBar(bar.raw.xs, bar.raw.ys, Float64Array.from(bar.raw.rs, (v) => v * k), fps, "plate");
+    }
+    if (bar.source === "plate" && pose) {
+      const ratio = bar.radius_px / torsoLen(pose, side);
+      if (!(ratio > 0.25 && ratio < 0.9)) warnings.push(`plate radius is ${ratio.toFixed(2)}x torso length; if it isn't a 45 cm plate set the plate size, distances scale with it`);
+    }
+  }
+
+  // 3b. camera motion
+  let camUsed = null;
+  if (cam) {
+    const mag = cam.magnitude(w, h);
+    const moved = mag.max_shift_px > 0.01 * Math.max(w, h) || mag.zoom_range > 1.02;
+    if (moved) {
+      camUsed = cam;
+      warnings.push(`camera moved (up to ${Math.round(mag.max_shift_px)}px, zoom x${mag.zoom_range.toFixed(2)}); positions were measured against the background to cancel it`);
+      if (bar) {
+        const { xs, ys, rs } = bar.raw, X = new Float64Array(n), Y = new Float64Array(n), R = new Float64Array(n);
+        for (let i = 0; i < n; i++) { [X[i], Y[i]] = cam.apply(i, xs[i], ys[i]); R[i] = rs[i] * cam.scaleAt(i); }
+        bar = makeBar(X, Y, R, fps, bar.source);
+      }
+      if (pose) {
+        const st = { n, xy: new Float64Array(raw.xy.length), vis: raw.vis };
+        for (let i = 0; i < n; i++) for (let j = 0; j < 33; j++) {
+          const k = (i * 33 + j) * 2, q = cam.apply(i, raw.xy[k], raw.xy[k + 1]);
+          st.xy[k] = q[0]; st.xy[k + 1] = q[1];
+        }
+        pose = smoothPose(st, fps);
+      }
+    }
+  }
+
+  // 4. scene -> series -> reps (twice; the second pass knows when the lifter stands)
+  const heightM = opts.heightCm ? opts.heightCm / 100 : null;
+  let scene = buildScene(pose, bar, fps, null, heightM, opts.facing, opts.midfootPx);
+  let ser, reps, repWarn;
+  for (const pass of [1, 2]) {
+    ser = buildSeries(lift, bar, pose, scene, fps);
+    const minRom = scene.m_per_px ? MIN_ROM_M / scene.m_per_px : 0.05 * h;
+    ({ reps, warnings: repWarn } = segment(ser.y, fps, lift.rest, minRom, opts.reps || null));
+    if (pass === 1 && reps.length) {
+      const standing = new Array(ser.y.length).fill(false);
+      for (let i = 0; i < reps[0].start; i++) standing[i] = true;
+      for (let k = 0; k < reps.length - 1; k++) for (let i = reps[k].end; i < reps[k + 1].start; i++) standing[i] = true;
+      if (standing.filter(Boolean).length < 3) for (let i = 0; i < Math.max(3, reps[0].start); i++) standing[i] = true;
+      scene = buildScene(pose, bar, fps, standing, heightM, opts.facing, opts.midfootPx);
+    }
+  }
+  warnings.push(...repWarn, ...scene.notes);
+
+  const rows = reps.map((r) => repMetrics(r, lift, ser, scene, fps));
+  const set = setMetrics(rows, scene.m_per_px);
+  rows.forEach((r) => Object.assign(r, scoreRep(lift, r)));
+  const hid = rows.map((r, k) => (r.legs_hidden_at_turn ? k + 1 : null)).filter(Boolean);
+  if (hid.length) warnings.push(`hips/knees hidden (behind the plate or out of view) at the bottom of rep${hid.length > 1 ? "s" : ""} ${hid.join(", ")}: depth and leg angles there are not measured. Film from slightly further back or lower, or from the side where the plate doesn't cover the legs.`);
+  const scores = rows.map((r) => r.score).filter((s) => s !== null);
+  set.mean_score = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
+  progress("Done", 1);
+
+  return {
+    video: opts.fileName || "video", lift: lift.name, liftLabel: lift.label,
+    weight: opts.weight || null, unit: opts.unit || "lb", fps, frames: n, w, h,
+    tracking: { pose_detection_rate: rate, bar_source: bar ? bar.source : lift.signal,
+                bar_hit_rate: bar ? bar.hit_rate : null, plate_radius_px: bar ? bar.radius_px : null,
+                camera_compensated: !!camUsed },
+    scene: { side: scene.side, facing: scene.facing > 0 ? "right" : "left", midfoot_x_px: scene.midfoot_x,
+             m_per_px: scene.m_per_px, scale_source: scene.scale_source, camera_ratio: scene.camera_ratio,
+             camera: scene.camera_ok },
+    set, main_fix: mainFix(rows), reps: rows, warnings,
+    speed_unit: scene.m_per_px ? "m/s" : "px/s",
+    // per-frame data for the overlay (not saved to history)
+    _overlay: { poseDraw, x: ser.x, y: ser.y, vy: ser.vy, toRef: camUsed ? camUsed.toRef : null, midfoot: scene.midfoot_x },
+  };
+}

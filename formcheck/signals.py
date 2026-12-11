@@ -35,7 +35,7 @@ def smooth(x: np.ndarray, fps: float, window_s: float = 0.25, order: int = 2) ->
     """Savitzky-Golay smoothing on the finite stretches of x."""
     x = np.asarray(x, dtype=float)
     out = x.copy()
-    win = max(order + 2, int(round(window_s * fps)) | 1)
+    win = max(order + 2, int(round(window_s * fps))) | 1  # odd, > order
     good = ~np.isnan(x)
     # smooth each contiguous finite run separately
     i, n = 0, len(x)

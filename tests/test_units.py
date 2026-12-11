@@ -66,3 +66,10 @@ def test_scoring():
 def test_all_lifts_resolve():
     for name in ["squat", "deadlift", "bench press", "ohp", "row", "pull-up", "dips", "muscle-up"]:
         assert get_lift(name).checks
+
+
+def test_smooth_window_is_odd_at_low_fps():
+    # 0.2 s at 15 fps rounds to 3 frames; with order 2 the window must grow to 5, not 4
+    x = np.sin(np.linspace(0, 6, 60))
+    y = smooth(x, 15.0, window_s=0.2)
+    assert np.all(np.isfinite(y)) and np.max(np.abs(y - x)) < 0.05

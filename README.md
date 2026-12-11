@@ -1,6 +1,17 @@
 # formcheck
 
-Lifting form analysis from one side-view phone video. It combines:
+Lifting form analysis from one side-view phone video.
+
+**▶ Try it: [mydarchives.github.io/form-check](https://mydarchives.github.io/form-check/)**. It runs
+in your browser, so your video is never uploaded.
+
+There are two versions of the same method:
+- **Web app** (`docs/`): JavaScript, MediaPipe and OpenCV.js running on the device, with an overlay
+  on the video as it plays, a report, and history saved in the browser.
+- **Python package** (`formcheck/`): command-line version and the reference implementation. The web
+  app's numbers are checked against it.
+
+It combines:
 
 - **Body tracking** (MediaPipe Pose, 33 landmarks/frame): knee, hip and elbow angles, torso lean,
   depth, mid-foot position, facing direction, camera-angle check.
@@ -13,7 +24,30 @@ annotated video, and compares with your past sessions.
 Supported: `squat`, `deadlift`, `bench`, `press`, `row`, `pullup`, `dip`, `muscleup`
 (plus aliases such as "back squat", "ohp", "chin-up").
 
-## Setup
+## Web app
+
+Static site in `docs/`, no build step. The browser libraries and the pose model are included
+in `docs/js/vendor/` and `docs/models/`.
+
+```bash
+cd docs && python3 -m http.server 8123   # then open http://localhost:8123
+```
+
+To publish: **Settings → Pages → Deploy from a branch → `main` / `/docs`**.
+
+Checked against the Python version on a real 22 s gimbal-filmed squat set (3 reps):
+
+| | Python | Web (Full) | Web (Quick) |
+|---|---|---|---|
+| Bar travel per rep | 54 / 55 / 52 cm | 54 / 55 / 53 cm | 54 / 53 / 52 cm |
+| Mean upward speed | 0.25 / 0.24 / 0.20 m/s | 0.25 / 0.25 / 0.20 m/s | 0.24 / 0.24 / 0.21 m/s |
+
+`tests/web/run.js` runs the page headless on a clip and prints the same summary.
+
+Browser notes: iPhone/DJI `.mov` files are HEVC. Safari decodes them, but Chrome on Android or
+Windows may not; export as H.264 MP4 if the page reports that it can't decode the video.
+
+## Python setup
 
 ```bash
 python -m venv .venv && . .venv/bin/activate

@@ -1,0 +1,220 @@
+// Scene setup and per-rep metrics (port of formcheck/metrics.py).
+// Points are {x: Float64Array, y: Float64Array} over frames.
+import { gradient, isFin, nanMax, nanMedian, nanMin } from "./signals.js";
+
+export const LM = { NOSE: 0, L_SHOULDER: 11, R_SHOULDER: 12, L_HIP: 23, R_HIP: 24 };
+export const SIDE = {
+  left: { shoulder: 11, elbow: 13, wrist: 15, hip: 23, knee: 25, ankle: 27, heel: 29, foot: 31 },
+  right: { shoulder: 12, elbow: 14, wrist: 16, hip: 24, knee: 26, ankle: 28, heel: 30, foot: 32 },
+};
+const PLATE_DIAMETER_M = 0.45;
+const ASSUMED_TORSO_M = 0.5;
+const NOSE_HEIGHT_FRAC = 0.92;
+
+// ---- pose helpers -------------------------------------------------------
+export function point(pose, j) {
+  const n = pose.n, x = new Float64Array(n), y = new Float64Array(n);
+  for (let i = 0; i < n; i++) { x[i] = pose.xy[(i * 33 + j) * 2]; y[i] = pose.xy[(i * 33 + j) * 2 + 1]; }
+  return { x, y };
+}
+const map2 = (a, b, f) => { const n = a.x.length, x = new Float64Array(n), y = new Float64Array(n);
+  for (let i = 0; i < n; i++) { const r = f(a.x[i], a.y[i], b.x[i], b.y[i]); x[i] = r[0]; y[i] = r[1]; } return { x, y }; };
+const mid = (a, b) => map2(a, b, (ax, ay, bx, by) => [(ax + bx) / 2, (ay + by) / 2]);
+const dist = (a, b) => Float64Array.from(a.x, (_, i) => Math.hypot(a.x[i] - b.x[i], a.y[i] - b.y[i]));
+
+export function detectionRate(pose) {
+  let k = 0;
+  for (let i = 0; i < pose.n; i++) if (isFin(pose.xy[i * 66])) k++;
+  return pose.n ? k / pose.n : 0;
+}
+
+export function visibleSide(pose) {
+  const keys = ["shoulder", "elbow", "hip", "knee", "ankle"];
+  const score = {};
+  for (const s of ["left", "right"]) {
+    let tot = 0, cnt = 0;
+    for (const k of keys) for (let i = 0; i < pose.n; i++) { tot += pose.vis[i * 33 + SIDE[s][k]]; cnt++; }
+    score[s] = tot / cnt;
+  }
+  return score.left >= score.right ? "left" : "right";
+}
+
+function jointAngle(a, b, c) {
+  return Float64Array.from(a.x, (_, i) => {
+    const v1x = a.x[i] - b.x[i], v1y = a.y[i] - b.y[i], v2x = c.x[i] - b.x[i], v2y = c.y[i] - b.y[i];
+    const n = Math.hypot(v1x, v1y) * Math.hypot(v2x, v2y);
+    return n ? Math.acos(Math.max(-1, Math.min(1, (v1x * v2x + v1y * v2y) / n))) * 180 / Math.PI : NaN;
+  });
+}
+function leanFromVertical(top, bottom) {
+  return Float64Array.from(top.x, (_, i) =>
+    Math.atan2(Math.abs(top.x[i] - bottom.x[i]), -(top.y[i] - bottom.y[i])) * 180 / Math.PI);
+}
+
+// ---- scene ---------------------------------------------------------------
+export function buildScene(pose, bar, fps, standing, heightM, facing, midfootPx) {
+  const sc = { side: null, facing: 1, midfoot_x: null, m_per_px: null, scale_source: "none",
+               camera_ratio: null, camera_ok: "unknown", notes: [] };
+  const havePose = pose && detectionRate(pose) > 0.2;
+  const sel = (arr) => (standing && standing.some(Boolean) ? Array.from(arr).filter((_, i) => standing[i]) : Array.from(arr));
+  if (havePose) {
+    sc.side = visibleSide(pose);
+    const s = SIDE[sc.side];
+    const heel = point(pose, s.heel), toe = point(pose, s.foot);
+    if (!facing) sc.facing = nanMedian(Float64Array.from(heel.x, (_, i) => toe.x[i] - heel.x[i])) >= 0 ? 1 : -1;
+    if (midfootPx == null) {
+      sc.midfoot_x = nanMedian(sel(Float64Array.from(heel.x, (_, i) => heel.x[i] + 0.45 * (toe.x[i] - heel.x[i]))));
+    }
+    const shSep = dist(point(pose, LM.L_SHOULDER), point(pose, LM.R_SHOULDER));
+    const hpSep = dist(point(pose, LM.L_HIP), point(pose, LM.R_HIP));
+    const torso = dist(point(pose, s.shoulder), point(pose, s.hip));
+    const ratio = nanMedian(Float64Array.from(shSep, (_, i) => (shSep[i] + hpSep[i]) / 2 / torso[i]));
+    sc.camera_ratio = ratio;
+    sc.camera_ok = ratio < 0.3 ? "good" : ratio < 0.5 ? "borderline" : "not side-on";
+    if (sc.camera_ok !== "good") sc.notes.push(`camera is ${sc.camera_ok} (L/R separation ${ratio.toFixed(2)} of torso); horizontal numbers (bar vs mid-foot, drift) are less reliable`);
+  }
+  if (facing) sc.facing = facing.toLowerCase().startsWith("r") ? 1 : -1;
+  if (midfootPx != null) sc.midfoot_x = midfootPx;
+
+  if (bar && bar.source === "plate" && isFin(bar.radius_px)) {
+    sc.m_per_px = PLATE_DIAMETER_M / 2 / bar.radius_px;
+    sc.scale_source = "plate";
+  } else if (havePose && heightM) {
+    const s = SIDE[sc.side];
+    const heel = point(pose, s.heel), nose = point(pose, LM.NOSE);
+    const span = nanMedian(sel(Float64Array.from(heel.y, (_, i) => heel.y[i] - nose.y[i])));
+    if (span > 0) { sc.m_per_px = heightM * NOSE_HEIGHT_FRAC / span; sc.scale_source = "height"; }
+  }
+  if (sc.m_per_px == null && havePose) {
+    const s = SIDE[sc.side];
+    const torso = nanMedian(dist(point(pose, s.shoulder), point(pose, s.hip)));
+    if (torso > 0) {
+      sc.m_per_px = ASSUMED_TORSO_M / torso;
+      sc.scale_source = "torso (rough)";
+      sc.notes.push("no plate or height given: distances use an assumed 50 cm torso and may be off by 10-20%");
+    }
+  }
+  return sc;
+}
+
+// ---- per-frame series ------------------------------------------------------
+export function buildSeries(lift, bar, pose, scene, fps) {
+  let angles = {}, points = {};
+  if (pose && scene.side) {
+    const s = SIDE[scene.side];
+    for (const [k, j] of Object.entries(s)) points[k] = point(pose, j);
+    points.nose = point(pose, LM.NOSE);
+    points.shoulders = mid(point(pose, LM.L_SHOULDER), point(pose, LM.R_SHOULDER));
+    points.hips = mid(point(pose, LM.L_HIP), point(pose, LM.R_HIP));
+    const p = points;
+    angles = {
+      knee: jointAngle(p.hip, p.knee, p.ankle),
+      hip: jointAngle(p.shoulder, p.hip, p.knee),
+      elbow: jointAngle(p.shoulder, p.elbow, p.wrist),
+      lean: leanFromVertical(p.shoulder, p.hip),
+      shin: leanFromVertical(p.knee, p.ankle),
+    };
+  }
+  let x, y;
+  if (lift.signal === "shoulders") {
+    if (!points.shoulders) throw new Error(`${lift.label} needs body tracking, but no person was detected`);
+    ({ x, y } = points.shoulders);
+  } else ({ x, y } = bar);
+  const k = scene.m_per_px || 1;
+  const vy = Float64Array.from(gradient(y, fps), (v) => -v * k);
+  let legsHidden = null;
+  if (points.hip) {
+    const s = SIDE[scene.side];
+    legsHidden = Array.from({ length: pose.n }, (_, i) =>
+      Math.min(pose.vis[i * 33 + s.hip], pose.vis[i * 33 + s.knee]) < 0.5);
+    if (bar && bar.source === "plate") {
+      for (let i = 0; i < pose.n; i++) {
+        const r = isFin(bar.r[i]) ? bar.r[i] : bar.radius_px;
+        for (const j of ["hip", "knee"]) {
+          if (Math.hypot(points[j].x[i] - bar.x[i], points[j].y[i] - bar.y[i]) < 1.05 * r) legsHidden[i] = true;
+        }
+      }
+    }
+  }
+  return { x, y, vy, angles, points, legsHidden };
+}
+
+const at = (a, i) => (a && i >= 0 && i < a.length ? a[i] : NaN);
+
+export function repMetrics(rep, lift, ser, scene, fps) {
+  const k = scene.m_per_px || NaN;
+  const { start: s, turn: t, end: e } = rep;
+  const { x, y } = ser;
+  const m = { start: s, turn: t, end: e, t_start_s: s / fps, t_end_s: e / fps };
+  const [ecc, con] = lift.rest === "top" ? [[s, t], [t, e]] : [[t, e], [s, t]];
+  m.rom_m = Math.abs(y[t] - y[s]) * k;
+  m.ecc_time_s = (ecc[1] - ecc[0]) / fps;
+  m.con_time_s = (con[1] - con[0]) / fps;
+  const conRom = Math.abs(y[con[1]] - y[con[0]]) * k;
+  m.mean_con_vel = m.con_time_s > 0 ? conRom / m.con_time_s : NaN;
+  const seg = ser.vy.slice(con[0], con[1] + 1);
+  m.peak_con_vel = seg.length ? nanMax(seg) : NaN;
+  const xs = x.slice(s, e + 1);
+  m.drift_range_m = (nanMax(xs) - nanMin(xs)) * k;
+  m.touch_x_px = x[t];
+  if (scene.midfoot_x != null) {
+    m.bar_vs_midfoot_start_m = (x[s] - scene.midfoot_x) * scene.facing * k;
+    m.bar_vs_midfoot_turn_m = (x[t] - scene.midfoot_x) * scene.facing * k;
+  }
+  for (const j of ["knee", "hip", "elbow", "lean", "shin"]) {
+    const a = ser.angles[j];
+    m[`${j}_start_deg`] = at(a, s); m[`${j}_turn_deg`] = at(a, t); m[`${j}_end_deg`] = at(a, e);
+    if (a) { const w = a.slice(s, e + 1); m[`${j}_min_deg`] = nanMin(w); m[`${j}_max_deg`] = nanMax(w); }
+  }
+  m.lean_range_deg = (m.lean_max_deg ?? NaN) - (m.lean_min_deg ?? NaN);
+  const P = ser.points, hid = ser.legsHidden;
+  if (hid) {
+    const w = hid.slice(Math.max(0, t - 3), t + 4);
+    m.legs_hidden_at_turn = w.filter(Boolean).length / w.length > 0.5;
+    m.legs_hidden_at_start = !!hid[s];
+    m.legs_hidden_at_end = !!hid[e];
+  }
+  if (P.hip) {
+    const femur = Math.hypot(P.hip.x[t] - P.knee.x[t], P.hip.y[t] - P.knee.y[t]);
+    m.depth_margin = femur ? (P.hip.y[t] - P.knee.y[t]) / femur : NaN;
+    const [c0, c1] = con, target = y[c0] + (y[c1] - y[c0]) / 3, sg = Math.sign(y[c1] - y[c0]);
+    let third = Math.floor((c0 + c1) / 2);
+    for (let i = c0; i <= c1; i++) if ((y[i] - target) * sg >= 0) { third = i; break; }
+    m.lean_change_early_con_deg = at(ser.angles.lean, third) - at(ser.angles.lean, c0);
+    m.nose_above_wrist_turn_m = (P.wrist.y[t] - P.nose.y[t]) * k;
+    const torsos = [], hx = [];
+    for (let i = s; i <= e; i++) { torsos.push(Math.hypot(P.shoulder.x[i] - P.hip.x[i], P.shoulder.y[i] - P.hip.y[i])); hx.push(P.hips.x[i]); }
+    const torso = nanMedian(torsos);
+    m.swing_ratio = torso ? (nanMax(hx) - nanMin(hx)) / torso : NaN;
+  }
+  for (const when of ["turn", "start", "end"]) {
+    if (!m[`legs_hidden_at_${when}`]) continue;
+    for (const j of ["knee", "hip", "lean", "shin"]) m[`${j}_${when}_deg`] = NaN;
+    if (when === "turn") m.depth_margin = NaN;
+  }
+  const conStartIsTurn = lift.rest === "top";
+  if (m[conStartIsTurn ? "legs_hidden_at_turn" : "legs_hidden_at_start"]) m.lean_change_early_con_deg = NaN;
+  return m;
+}
+
+export function setMetrics(reps, mPerPx) {
+  const out = {};
+  if (!reps.length) return out;
+  const medRom = nanMedian(reps.map((r) => r.rom_m));
+  const medTouch = nanMedian(reps.map((r) => r.touch_x_px));
+  for (const r of reps) {
+    r.rom_offset_frac = medRom ? (r.rom_m - medRom) / medRom : NaN;
+    r.touch_offset_m = (r.touch_x_px - medTouch) * (mPerPx || NaN);
+  }
+  const v = reps.map((r) => r.mean_con_vel);
+  if (v.some(isFin)) {
+    const best = v.length >= 2 ? nanMax(v.slice(0, 2)) : v[0];
+    out.best_mcv = best;
+    out.last_mcv = v[v.length - 1];
+    out.velocity_loss_pct = best > 0 ? 100 * (best - out.last_mcv) / best : NaN;
+    const vl = out.velocity_loss_pct;
+    out.effort_hint = vl < 10 ? "easy" : vl < 20 ? "moderate" : vl < 35 ? "hard" : "near failure";
+  }
+  out.mean_rom_m = medRom;
+  return out;
+}

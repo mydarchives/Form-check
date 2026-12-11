@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Form Check: lifting form analysis in your browser</title>
+<meta name="description" content="Film a set, get your bar path, speed and per-rep form scores. Runs on your device; your video is never uploaded.">
+<meta name="theme-color" content="#0b0f14">
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🏋️</text></svg>">
+</head>
+<body>
+<header>
+  <h1>Form Check</h1>
+  <p class="sub">Bar path, speed and form scores from a video of your set. Runs on this device: your video is never uploaded.</p>
+</header>
+
+<main>
+  <section id="setup" class="panel">
+    <label class="file">
+      <input id="file" type="file" accept="video/*">
+      <span id="fileLabel">📹 Choose a video of your set</span>
+    </label>
+    <div class="grid">
+      <label>Lift
+        <select id="lift">
+          <option value="squat">Squat</option>
+          <option value="deadlift">Deadlift</option>
+          <option value="bench">Bench press</option>
+          <option value="press">Overhead press</option>
+          <option value="row">Barbell row</option>
+          <option value="pullup">Pull-up / chin-up</option>
+          <option value="dip">Dip</option>
+          <option value="muscleup">Muscle-up</option>
+        </select>
+      </label>
+      <label>Reps <input id="reps" type="number" min="1" max="30" inputmode="numeric" placeholder="auto"></label>
+      <label>Weight <input id="weight" type="number" min="0" step="any" inputmode="decimal" placeholder="optional"></label>
+      <label>Unit
+        <select id="unit"><option>lb</option><option>kg</option></select>
+      </label>
+      <label class="bodyonly">Your height (cm) <input id="height" type="number" min="100" max="230" inputmode="numeric" placeholder="for scale"></label>
+      <label>Detail
+        <select id="detail"><option value="30">Full (best)</option><option value="15">Quick (about 2× faster)</option></select>
+      </label>
+      <label>Plate size
+        <select id="plate"><option value="45">45 cm (standard)</option><option value="40">40 cm</option><option value="35">35 cm</option></select>
+      </label>
+    </div>
+    <details class="tips"><summary>Filming tips</summary>
+      <ul>
+        <li>Film from the side, at about hip height, a few steps back: the whole body and the plate in view.</li>
+        <li>Keep the near plate from covering your hips and knees at the bottom.</li>
+        <li>A tripod is best; a moving phone or gimbal is OK (camera motion is cancelled).</li>
+      </ul>
+    </details>
+    <button id="go" disabled>Analyze</button>
+    <div id="progress" hidden><div class="bar"><div id="pbar"></div></div><div id="ptext"></div></div>
+    <div id="error" class="error" hidden></div>
+  </section>
+
+  <section id="results" hidden>
+    <div class="player">
+      <video id="video" playsinline muted controls></video>
+      <canvas id="overlay"></canvas>
+    </div>
+    <div class="row">
+      <button id="slow" class="ghost">½× speed</button>
+      <button id="dlmd" class="ghost">Download report</button>
+      <button id="dljson" class="ghost">Download data</button>
+    </div>
+    <div id="report" class="panel"></div>
+  </section>
+
+  <section id="historyPanel" class="panel">
+    <h3>History <small>(saved on this device)</small></h3>
+    <div id="history"></div>
+  </section>
+</main>
+
+<footer>
+  <p>Body tracking with <a href="https://ai.google.dev/edge/mediapipe/solutions/vision/pose_landmarker">MediaPipe</a>, plate tracking with <a href="https://docs.opencv.org/">OpenCV</a>. Source: <a href="https://github.com/mydarchives/form-check">github.com/mydarchives/form-check</a>.
+  Not medical or coaching advice.</p>
+</footer>
+
+<script src="js/vendor/opencv.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

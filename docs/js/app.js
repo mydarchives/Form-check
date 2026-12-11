@@ -1,0 +1,100 @@
+// Page glue: form -> analyze -> player with overlay + report + history.
+import { addSession, clearSessions, compare, deleteSession, loadSessions, toSession } from "./history.js";
+import { Overlay, scoreColor } from "./overlay.js";
+import { analyze } from "./pipeline.js";
+import { markdown, renderHTML } from "./report.js";
+import { loadVideo } from "./video.js";
+
+const $ = (id) => document.getElementById(id);
+const BODY_ONLY = new Set(["pullup", "dip", "muscleup"]);
+let file = null, overlay = null, last = null, lastCompare = null;
+
+function updateBodyOnly() {
+  document.querySelectorAll(".bodyonly").forEach((el) => { el.style.display = BODY_ONLY.has($("lift").value) ? "" : "none"; });
+}
+$("lift").addEventListener("change", updateBodyOnly);
+updateBodyOnly();
+
+$("file").addEventListener("change", (e) => {
+  file = e.target.files[0] || null;
+  $("fileLabel").textContent = file ? `📹 ${file.name}` : "📹 Choose a video of your set";
+  $("go").disabled = !file;
+});
+
+function showError(msg) { $("error").hidden = false; $("error").textContent = msg; }
+
+$("go").addEventListener("click", async () => {
+  if (!file) return;
+  $("error").hidden = true; $("go").disabled = true; $("progress").hidden = false;
+  $("results").hidden = true;
+  if (overlay) overlay.stop();
+  const video = $("video");
+  const num = (id) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : null; };
+  try {
+    await loadVideo(video, file);
+    const opts = {
+      lift: $("lift").value, reps: num("reps"), weight: num("weight"), unit: $("unit").value,
+      heightCm: BODY_ONLY.has($("lift").value) ? num("height") : null, plateCm: num("plate") || 45,
+      fileName: file.name, fps: num("detail") || 30,
+    };
+    const result = await analyze(video, opts, (text, frac) => {
+      if (text) $("ptext").textContent = text;
+      if (frac != null) $("pbar").style.width = `${Math.round(frac * 100)}%`;
+    });
+    window.__lastResult = result; // for automated tests
+    showResult(result);
+  } catch (e) {
+    console.error(e);
+    showError(e.message || String(e));
+  } finally {
+    $("go").disabled = !file; $("progress").hidden = true;
+  }
+});
+
+function showResult(result) {
+  const sessions = loadSessions();
+  lastCompare = compare(sessions, result);
+  last = result;
+  $("report").innerHTML = renderHTML(result, lastCompare);
+  $("results").hidden = false;
+  const video = $("video");
+  video.currentTime = 0;
+  overlay = new Overlay(video, $("overlay"), result);
+  overlay.start();
+  if (result.reps.length) { addSession(toSession(result)); renderHistory(); }
+  $("results").scrollIntoView({ behavior: "smooth" });
+}
+
+$("slow").addEventListener("click", () => {
+  const v = $("video");
+  v.playbackRate = v.playbackRate === 1 ? 0.5 : 1;
+  $("slow").textContent = v.playbackRate === 1 ? "½× speed" : "1× speed";
+});
+
+function download(name, text, type) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type }));
+  a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+const base = () => `${last.lift}-${new Date().toISOString().slice(0, 10)}`;
+$("dlmd").addEventListener("click", () => last && download(`${base()}.md`, markdown(last, lastCompare), "text/markdown"));
+$("dljson").addEventListener("click", () => {
+  if (!last) return;
+  const { _overlay, ...data } = last;
+  download(`${base()}.json`, JSON.stringify(data, (k, v) => (typeof v === "number" && !Number.isFinite(v) ? null : v), 2), "application/json");
+});
+
+function renderHistory() {
+  const list = loadSessions().slice().reverse();
+  const el = $("history");
+  if (!list.length) { el.innerHTML = `<p class="empty">Sets you analyze are saved here, so you can compare sessions.</p>`; return; }
+  el.innerHTML = list.map((s) => `<div class="hist">
+      <span class="score" style="color:${scoreColor(s.set.mean_score)}">${s.set.mean_score ?? "–"}</span>
+      <span class="meta">${s.date} · ${s.liftLabel}${s.weight ? ` ${s.weight} ${s.unit}` : ""} · ${s.reps.length} reps${Number.isFinite(s.set.best_mcv) ? ` · ${s.set.best_mcv.toFixed(2)} m/s` : ""}</span>
+      <button data-del="${s.id}">Delete</button></div>`).join("")
+    + `<button class="ghost" id="clearHist" style="margin-top:10px">Clear history</button>`;
+  el.querySelectorAll("[data-del]").forEach((b) => b.addEventListener("click", () => { deleteSession(b.dataset.del); renderHistory(); }));
+  $("clearHist").addEventListener("click", () => { if (confirm("Delete all saved sessions on this device?")) { clearSessions(); renderHistory(); } });
+}
+renderHistory();

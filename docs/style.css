@@ -1,0 +1,55 @@
+:root { --bg: #0b0f14; --panel: #131a22; --line: #243041; --text: #e5e7eb; --muted: #94a3b8; --accent: #facc15; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header, main, footer { max-width: 760px; margin: 0 auto; padding: 0 16px; }
+header { padding-top: 24px; }
+h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
+h1::before { content: "🏋️ "; }
+h2 { margin: 0 0 12px; font-size: 22px; }
+h3 { margin: 20px 0 8px; font-size: 17px; }
+h3 small { color: var(--muted); font-weight: 400; }
+.sub { color: var(--muted); margin: 6px 0 16px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; margin: 14px 0; }
+.file { display: block; border: 2px dashed var(--line); border-radius: 12px; padding: 18px; text-align: center; cursor: pointer; font-weight: 600; }
+.file:hover { border-color: var(--accent); }
+.file input { display: none; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin: 14px 0 6px; }
+label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
+input, select { font: inherit; color: var(--text); background: #0e141b; border: 1px solid var(--line); border-radius: 9px; padding: 10px; }
+button { font: inherit; font-weight: 700; width: 100%; margin-top: 12px; padding: 14px; border: 0; border-radius: 11px; background: var(--accent); color: #111; cursor: pointer; }
+button:disabled { opacity: 0.45; cursor: default; }
+button.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); padding: 10px; margin: 0; font-weight: 600; font-size: 14px; }
+.row { display: flex; gap: 8px; margin: 10px 0; }
+.tips { color: var(--muted); font-size: 14px; margin-top: 8px; }
+.tips ul { margin: 6px 0 0; padding-left: 20px; }
+#progress { margin-top: 14px; }
+.bar { height: 8px; background: #0e141b; border-radius: 6px; overflow: hidden; }
+#pbar { height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
+#ptext { color: var(--muted); font-size: 14px; margin-top: 6px; }
+.error { margin-top: 12px; padding: 12px; border-radius: 10px; background: #3b1218; color: #fecaca; }
+.player { position: relative; background: #000; border-radius: 14px; overflow: hidden; }
+.player video { display: block; width: 100%; max-height: 75vh; object-fit: contain; }
+.player canvas { position: absolute; left: 0; top: 0; pointer-events: none; }
+.cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; }
+.card { background: #0e141b; border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
+.card .big { font-size: 28px; font-weight: 800; }
+.card .big small { font-size: 14px; font-weight: 600; color: var(--muted); }
+.card .lbl { color: var(--muted); font-size: 13px; }
+.fix { margin: 14px 0 4px; padding: 12px; border-left: 4px solid #f87171; background: #1c1418; border-radius: 8px; }
+.fix.ok { border-color: #4ade80; background: #11201a; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; }
+td.na { color: var(--muted); font-style: italic; }
+ul.warn { color: #fde68a; font-size: 14px; padding-left: 20px; }
+details summary { cursor: pointer; color: var(--muted); margin-top: 14px; }
+details ul { font-size: 14px; color: var(--muted); padding-left: 20px; }
+.hist { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
+.hist .score { font-weight: 800; min-width: 36px; }
+.hist .meta { color: var(--muted); flex: 1; }
+.hist button { width: auto; margin: 0; padding: 4px 10px; background: transparent; color: var(--muted); border: 1px solid var(--line); font-size: 12px; }
+.empty { color: var(--muted); font-size: 14px; }
+footer { color: var(--muted); font-size: 13px; padding-bottom: 40px; }
+footer a { color: var(--text); }
+@media (max-width: 420px) { .grid { grid-template-columns: 1fr 1fr; } .card .big { font-size: 24px; } }

@@ -90,7 +90,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             torso = np.nanmedian(np.linalg.norm(pose.point(P.SIDE[side]["shoulder"])
                                                 - pose.point(P.SIDE[side]["hip"]), axis=1))
             ratio = bar.radius_px / torso
-            if not 0.25 < ratio < 0.75:
+            if not 0.25 < ratio < 0.9:
                 warnings.append(f"plate radius is {ratio:.2f}x torso length; if it isn't a "
                                 "45 cm plate pass --plate-cm, distances scale with it")
 
