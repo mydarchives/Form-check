@@ -222,6 +222,7 @@ export async function analyze(video, opts, progress = () => {}) {
     set, main_fix: mainFix(rows), reps: rows, warnings,
     speed_unit: scene.m_per_px ? "m/s" : "px/s",
     // per-frame data for the overlay (not saved to history)
-    _overlay: { poseDraw, x: ser.x, y: ser.y, vy: ser.vy, toRef: camUsed ? camUsed.toRef : null, midfoot: scene.midfoot_x },
+    _overlay: { poseDraw, x: ser.x, y: ser.y, vy: ser.vy, toRef: camUsed ? camUsed.toRef : null, midfoot: scene.midfoot_x,
+                angles: ser.angles, legsHidden: ser.legsHidden, rest: lift.rest, mPerPx: scene.m_per_px },
   };
 }

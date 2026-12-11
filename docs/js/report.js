@@ -1,16 +1,13 @@
 // Render the result as HTML (on the page) and Markdown (download).
+import { fmtValue } from "./format.js";
 import { scoreColor } from "./overlay.js";
+
+export { fmtValue };
 
 const fin = Number.isFinite;
 const MARK = { "on target": "✅", borderline: "🟡", fix: "❌" };
-const UNIT = {
-  m: (v) => `${v >= 0 ? "+" : ""}${(v * 100).toFixed(1)} cm`, deg: (v) => `${v.toFixed(0)}°`,
-  femur: (v) => `${v >= 0 ? "+" : ""}${(v * 100).toFixed(0)}% femur`, frac: (v) => `${v >= 0 ? "+" : ""}${(v * 100).toFixed(0)}%`,
-  torso: (v) => `${v.toFixed(2)}× torso`,
-};
 const f = (v, d = 2) => (fin(v) ? v.toFixed(d) : "–");
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-export const fmtValue = (v, unit) => (fin(v) ? (UNIT[unit] || ((x) => x.toFixed(2)))(v) : "–");
 
 const CHANGE_NAMES = { score: ["Score", 0], mean_con_vel: ["Mean speed (m/s)", 2], drift_range_m: ["Bar drift (m)", 3],
   depth_margin: ["Depth (femur)", 2], lean_turn_deg: ["Torso lean at turn (°)", 0] };

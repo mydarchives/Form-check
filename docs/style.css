@@ -1,7 +1,7 @@
 :root { --bg: #0b0f14; --panel: #131a22; --line: #243041; --text: #e5e7eb; --muted: #94a3b8; --accent: #facc15; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
-header, main, footer { max-width: 760px; margin: 0 auto; padding: 0 16px; }
+header, main, footer { max-width: 1100px; margin: 0 auto; padding: 0 16px; }
 header { padding-top: 24px; }
 h1 { margin: 0; font-size: 28px; letter-spacing: -0.02em; }
 h1::before { content: "🏋️ "; }
@@ -53,3 +53,11 @@ details ul { font-size: 14px; color: var(--muted); padding-left: 20px; }
 footer { color: var(--muted); font-size: 13px; padding-bottom: 40px; }
 footer a { color: var(--text); }
 @media (max-width: 420px) { .grid { grid-template-columns: 1fr 1fr; } .card .big { font-size: 24px; } }
+
+.stage { display: grid; gap: 12px; }
+.panelwrap { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #10161e; }
+.panelwrap canvas { display: block; }
+@media (min-width: 820px) { .stage { grid-template-columns: minmax(0, 1fr) 380px; align-items: start; } }
+.exportout { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
+.btnlink { display: block; text-align: center; padding: 12px; border-radius: 11px; background: #1f2937; color: var(--text); font-weight: 700; text-decoration: none; }
+.hint { color: var(--muted); font-size: 13px; margin: 0; }

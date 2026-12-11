@@ -1,6 +1,7 @@
 // Page glue: form -> analyze -> player with overlay + report + history.
 import { addSession, clearSessions, compare, deleteSession, loadSessions, toSession } from "./history.js";
 import { Overlay, scoreColor } from "./overlay.js";
+import { exportFormat, exportVideo } from "./export.js";
 import { analyze } from "./pipeline.js";
 import { markdown, renderHTML } from "./report.js";
 import { loadVideo } from "./video.js";
@@ -59,11 +60,44 @@ function showResult(result) {
   $("results").hidden = false;
   const video = $("video");
   video.currentTime = 0;
-  overlay = new Overlay(video, $("overlay"), result);
+  overlay = new Overlay(video, $("overlay"), $("panel"), result);
+  $("exportOut").hidden = true;
+  $("export").disabled = !exportFormat();
+  if (!exportFormat()) $("export").textContent = "Video export not supported in this browser";
   overlay.start();
   if (result.reps.length) { addSession(toSession(result)); renderHistory(); }
   $("results").scrollIntoView({ behavior: "smooth" });
 }
+
+$("export").addEventListener("click", async () => {
+  if (!last) return;
+  const btn = $("export"), video = $("video");
+  btn.disabled = true;
+  const rate = video.playbackRate;
+  try {
+    const { blob, ext } = await exportVideo(video, last, (f) => { btn.textContent = `Recording… ${Math.round(f * 100)}%`; });
+    const name = `${last.lift}-formcheck-${new Date().toISOString().slice(0, 10)}.${ext}`;
+    const fileOut = new File([blob], name, { type: blob.type });
+    window.__lastExport = { size: blob.size, type: blob.type, name };
+    const url = URL.createObjectURL(blob);
+    const out = $("exportOut");
+    out.hidden = false;
+    out.innerHTML = `<a class="btnlink" href="${url}" download="${name}">⬇ Download video (${(blob.size / 1e6).toFixed(1)} MB)</a>`;
+    if (navigator.canShare && navigator.canShare({ files: [fileOut] })) {
+      const sh = document.createElement("button");
+      sh.className = "ghost"; sh.textContent = "Share / Save to Photos";
+      sh.addEventListener("click", () => navigator.share({ files: [fileOut], title: "Form Check" }).catch(() => {}));
+      out.appendChild(sh);
+    }
+    if (ext === "webm") out.insertAdjacentHTML("beforeend", `<p class="hint">Saved as WebM (this browser can't record MP4). Safari on iPhone saves MP4.</p>`);
+  } catch (e) {
+    console.error(e);
+    showError(e.message || String(e));
+  } finally {
+    video.playbackRate = rate;
+    btn.disabled = false; btn.textContent = "🎬 Export video";
+  }
+});
 
 $("slow").addEventListener("click", () => {
   const v = $("video");

@@ -60,10 +60,15 @@
   </section>
 
   <section id="results" hidden>
-    <div class="player">
-      <video id="video" playsinline muted controls></video>
-      <canvas id="overlay"></canvas>
+    <div class="stage">
+      <div class="player">
+        <video id="video" playsinline muted controls></video>
+        <canvas id="overlay"></canvas>
+      </div>
+      <div class="panelwrap"><canvas id="panel"></canvas></div>
     </div>
+    <button id="export">🎬 Export video</button>
+    <div id="exportOut" class="exportout" hidden></div>
     <div class="row">
       <button id="slow" class="ghost">½× speed</button>
       <button id="dlmd" class="ghost">Download report</button>

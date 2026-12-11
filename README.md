@@ -6,8 +6,11 @@ Lifting form analysis from one side-view phone video.
 in your browser, so your video is never uploaded.
 
 There are two versions of the same method:
-- **Web app** (`docs/`): JavaScript, MediaPipe and OpenCV.js running on the device, with an overlay
-  on the video as it plays, a report, and history saved in the browser.
+- **Web app** (`docs/`): JavaScript, MediaPipe and OpenCV.js running on the device. While the
+  video plays you get the skeleton and bar path on top, plus a live panel: a bar-travel chart with
+  a playhead, live speed and phase, joint angles matched to numbered markers on the body, and each
+  rep's checks and coaching cue as it finishes. **Export video** records all of it into one
+  MP4 (WebM on browsers that can't record MP4) to save or share. History is kept in the browser.
 - **Python package** (`formcheck/`): command-line version and the reference implementation. The web
   app's numbers are checked against it.
 
