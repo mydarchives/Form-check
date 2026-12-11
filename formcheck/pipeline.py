@@ -144,8 +144,18 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
                         f"rep{'s' if len(hid) > 1 else ''} {', '.join(hid)}: depth and leg angles "
                         "there are not measured. Film from slightly further back or lower, or "
                         "from the side where the plate doesn't cover the legs.")
+    # horizontal checks are less trustworthy from an angled or moving camera
+    h_factor = 1.0
+    if scene.camera_ok in ("borderline", "not side-on"):
+        h_factor = 0.5
+    elif cam is not None:
+        h_factor = 0.75
     for r in rep_rows:
-        r.update(score_rep(spec, r))
+        r.update(score_rep(spec, r, h_factor))
+    if rep_rows and any(r["score"] is None for r in rep_rows):
+        n = sum(r["score"] is None for r in rep_rows)
+        warnings.append(f"{n} rep{'s' if n > 1 else ''} not scored: fewer than half of the checks "
+                        "could be measured")
     fix = main_fix(rep_rows)
     speed_unit = "m/s" if scene.m_per_px else "px/s"
 
@@ -168,6 +178,10 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
     }
     scores = [r["score"] for r in rep_rows if r["score"] is not None]
     result["set"]["mean_score"] = round(sum(scores) / len(scores)) if scores else None
+    if rep_rows:
+        result["set"]["measured"] = round(sum(r["measured"] for r in rep_rows) / len(rep_rows), 1)
+        result["set"]["n_checks"] = rep_rows[0]["n_checks"]
+        result["set"]["horizontal_weight"] = h_factor
 
     # 5. history
     if history_csv:

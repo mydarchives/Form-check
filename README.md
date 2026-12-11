@@ -112,9 +112,15 @@ Overrides, if auto-detection gets it wrong:
    early in the lift (hips shooting up), chin over bar, swing.
 8. **Set metrics**: velocity loss (best of the first two reps vs the last) → effort hint
    (easy / moderate / hard / near failure).
-9. **Scoring**: each check is on target (1), borderline (0.5) or fix (0); rep score = mean × 100.
-   The thresholds are in `formcheck/lifts.py`, one list per lift. Edit them to suit your
-   coaching.
+9. **Scoring**: each check earns partial credit: 1 at its target, 0.5 at the borderline line,
+   0 once it's as far past borderline as borderline is from the target, linear in between.
+   Checks are weighted by importance (squat: depth 3, bar over mid-foot 2, chest and hips
+   together 2, bar path 1.5, lockout 1). Forward/back checks count ×0.5 when the camera isn't
+   side-on and ×0.75 when it moved. A rep's score is the weighted average of the checks that
+   were measured, and the report says how many that was ("3 of 5 checks measured"). If under
+   half the check weight was measured, the rep isn't scored: a number built mostly from the
+   least reliable checks would mislead. Thresholds and weights are in `formcheck/lifts.py`
+   (and `docs/js/lifts.js`).
 
 ## Accuracy notes
 

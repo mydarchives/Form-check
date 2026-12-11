@@ -203,11 +203,20 @@ export async function analyze(video, opts, progress = () => {}) {
 
   const rows = reps.map((r) => repMetrics(r, lift, ser, scene, fps));
   const set = setMetrics(rows, scene.m_per_px);
-  rows.forEach((r) => Object.assign(r, scoreRep(lift, r)));
+  // horizontal checks are less trustworthy from an angled or moving camera
+  const hFactor = ["borderline", "not side-on"].includes(scene.camera_ok) ? 0.5 : camUsed ? 0.75 : 1;
+  rows.forEach((r) => Object.assign(r, scoreRep(lift, r, hFactor)));
+  const unscored = rows.filter((r) => r.score === null).length;
+  if (unscored) warnings.push(`${unscored} rep${unscored > 1 ? "s" : ""} not scored: fewer than half of the checks could be measured`);
   const hid = rows.map((r, k) => (r.legs_hidden_at_turn ? k + 1 : null)).filter(Boolean);
   if (hid.length) warnings.push(`hips/knees hidden (behind the plate or out of view) at the bottom of rep${hid.length > 1 ? "s" : ""} ${hid.join(", ")}: depth and leg angles there are not measured. Film from slightly further back or lower, or from the side where the plate doesn't cover the legs.`);
   const scores = rows.map((r) => r.score).filter((s) => s !== null);
   set.mean_score = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
+  if (rows.length) {
+    set.measured = Math.round(10 * rows.reduce((a, r) => a + r.measured, 0) / rows.length) / 10;
+    set.n_checks = rows[0].n_checks;
+    set.horizontal_weight = hFactor;
+  }
   progress("Done", 1);
 
   return {

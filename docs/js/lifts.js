@@ -82,6 +82,23 @@ export const LIFTS = {
   ]},
 };
 
+// How much each check counts (the most important faults weigh the most), and which
+// checks depend on horizontal position (unreliable when the camera isn't side-on).
+const WEIGHTS = {
+  squat: { depth: 3, midfoot: 2, hip_shoot: 2, lockout: 1, bar_path: 1.5 },
+  deadlift: { midfoot: 2, bar_close: 2, hip_shoot: 3, lockout_hip: 1.5, lockout_knee: 1 },
+  bench: { depth: 2, lockout: 1.5, touch: 1, rom: 1.5 },
+  press: { lockout: 2, lean: 2, bar_path: 1.5 },
+  row: { torso: 2, rom: 1 },
+  pullup: { chin: 3, hang: 2, swing: 1 },
+  dip: { depth: 2, lockout: 1 },
+  muscleup: { hang: 1.5, lockout: 2, swing: 1 },
+};
+const HORIZONTAL = new Set(["midfoot", "bar_path", "bar_close", "touch"]);
+for (const [name, l] of Object.entries(LIFTS)) {
+  for (const c of l.checks) { c.weight = WEIGHTS[name][c.key] ?? 1; c.horizontal = HORIZONTAL.has(c.key); }
+}
+
 export function getLift(name) {
   const l = LIFTS[String(name).toLowerCase()];
   if (!l) throw new Error(`unknown lift '${name}'`);

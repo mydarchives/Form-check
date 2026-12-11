@@ -11,7 +11,7 @@ Check kinds
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 
 @dataclass(frozen=True)
@@ -24,6 +24,8 @@ class Check:
     borderline: float
     unit: str
     cue: str
+    weight: float = 1.0        # how much this check counts toward the rep score
+    horizontal: bool = False   # depends on forward/back position: needs a true side view
 
 
 @dataclass(frozen=True)
@@ -108,6 +110,23 @@ LIFTS: dict[str, LiftSpec] = {
           "Tighter swing: keep the kip compact."),
     )),
 }
+
+# How much each check counts (the most important faults weigh the most), and which
+# checks depend on horizontal position (unreliable when the camera isn't side-on).
+WEIGHTS = {
+    "squat": {"depth": 3, "midfoot": 2, "hip_shoot": 2, "lockout": 1, "bar_path": 1.5},
+    "deadlift": {"midfoot": 2, "bar_close": 2, "hip_shoot": 3, "lockout_hip": 1.5, "lockout_knee": 1},
+    "bench": {"depth": 2, "lockout": 1.5, "touch": 1, "rom": 1.5},
+    "press": {"lockout": 2, "lean": 2, "bar_path": 1.5},
+    "row": {"torso": 2, "rom": 1},
+    "pullup": {"chin": 3, "hang": 2, "swing": 1},
+    "dip": {"depth": 2, "lockout": 1},
+    "muscleup": {"hang": 1.5, "lockout": 2, "swing": 1},
+}
+HORIZONTAL = {"midfoot", "bar_path", "bar_close", "touch"}
+LIFTS = {name: replace(spec, checks=tuple(
+    replace(c, weight=WEIGHTS[name].get(c.key, 1.0), horizontal=c.key in HORIZONTAL) for c in spec.checks))
+    for name, spec in LIFTS.items()}
 
 ALIASES = {
     "back squat": "squat", "front squat": "squat", "squats": "squat",

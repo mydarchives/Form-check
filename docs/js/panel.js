@@ -57,7 +57,7 @@ export class Panel {
   // height needed to show everything at width W
   neededHeight(W) {
     const u = W / 360, nA = liveAngles(this.r).length, nC = getLift(this.r.lift).checks.length;
-    return Math.ceil((16 + 52 + 50 + 16 + 92 + 26 + 18 + 54 + (nA ? 24 + 22 * nA : 0) + 18 + 19 * nC + 70 + 16) * u);
+    return Math.ceil((16 + 62 + 50 + 16 + 92 + 26 + 18 + 54 + (nA ? 24 + 22 * nA : 0) + 18 + 19 * nC + 70 + 16) * u);
   }
 
   draw(ctx, i, X, Y, W, H) {
@@ -79,10 +79,11 @@ export class Panel {
     ctx.fillText(sub, pad, y + 36 * u);
     const sc = r.set.mean_score;
     ctx.textAlign = "right";
-    ctx.fillStyle = MUTED; ctx.font = F(600, 11); ctx.fillText("SET SCORE", W - pad, y + 8 * u);
-    ctx.fillStyle = scoreColor(sc); ctx.font = F(900, 30); ctx.fillText(sc ?? "–", W - pad, y + 38 * u);
+    ctx.fillStyle = MUTED; ctx.font = F(600, 11); ctx.fillText(sc == null ? "NOT SCORED" : "SET SCORE", W - pad, y + 8 * u);
+    ctx.fillStyle = sc == null ? MUTED : scoreColor(sc); ctx.font = F(900, 30); ctx.fillText(sc ?? "–", W - pad, y + 38 * u);
+    if (r.set.n_checks) { ctx.font = F(500, 10); ctx.fillStyle = MUTED; ctx.fillText(`${r.set.measured}/${r.set.n_checks} checks seen`, W - pad, y + 50 * u); }
     ctx.textAlign = "left";
-    y += 52 * u;
+    y += 62 * u;
 
     // rep chips
     const n = r.reps.length, gap = 6 * u, cw = Math.min(64 * u, (W - 2 * pad - gap * (n - 1)) / Math.max(1, n));
@@ -180,7 +181,8 @@ export class Panel {
       const rep = r.reps[show], finished = i >= rep.end;
       ctx.fillStyle = MUTED; ctx.font = F(600, 11);
       ctx.fillText(`REP ${show + 1} CHECKS`, pad, y + 10 * u);
-      ctx.textAlign = "right"; ctx.fillText(finished ? `score ${rep.score ?? "–"}` : "measuring…", W - pad, y + 10 * u);
+      ctx.textAlign = "right";
+      ctx.fillText(!finished ? "measuring…" : rep.score == null ? `not scored · ${rep.measured}/${rep.n_checks} seen` : `score ${rep.score} · ${rep.measured}/${rep.n_checks} seen`, W - pad, y + 10 * u);
       ctx.textAlign = "left";
       y += 18 * u;
       for (const c of rep.checks) {

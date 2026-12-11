@@ -59,8 +59,45 @@ def test_scoring():
     assert good["score"] == 100
     bad = score_rep(lift, {"depth_margin": -0.2, "bar_vs_midfoot_turn_m": 0.01,
                            "lean_change_early_con_deg": 2, "knee_end_deg": 175, "drift_range_m": 0.02})
-    assert bad["score"] == 80
+    # depth weighs 3 of the squat's 9.5: missing it entirely costs 3/9.5
+    assert bad["score"] == round(100 * 6.5 / 9.5)
     assert main_fix([good, bad])["key"] == "depth"
+
+
+def test_partial_credit_is_continuous():
+    from formcheck.scoring import points
+    c = get_lift("squat").checks[0]  # depth: target 0, borderline -0.08, zero at -0.16
+    assert points(c, 0.1) == 1.0
+    assert points(c, -0.08) == 0.5
+    assert abs(points(c, -0.04) - 0.75) < 1e-9
+    assert points(c, -0.3) == 0.0
+    bp = get_lift("squat").checks[4]  # bar path absmax 0.06 / 0.10, zero at 0.14
+    assert abs(points(bp, -0.08) - 0.75) < 1e-9
+    # a near miss now scores better than a big miss
+    base = {"depth_margin": 0.1, "bar_vs_midfoot_turn_m": 0.0, "lean_change_early_con_deg": 0, "knee_end_deg": 175}
+    near = score_rep(get_lift("squat"), {**base, "drift_range_m": 0.07})["score"]
+    far = score_rep(get_lift("squat"), {**base, "drift_range_m": 0.20})["score"]
+    assert 100 > near > far
+
+
+def test_coverage_and_unscored_reps():
+    lift = get_lift("squat")
+    # only lockout (1) + bar path (1.5) of 9.5 measured: under half -> no score
+    r = score_rep(lift, {"knee_end_deg": 175, "drift_range_m": 0.02})
+    assert r["score"] is None and r["measured"] == 2 and r["coverage"] < 0.5
+    # add mid-foot (2) and hip timing (2): 6.5 of 9.5 -> scored
+    r = score_rep(lift, {"knee_end_deg": 175, "drift_range_m": 0.02,
+                         "bar_vs_midfoot_turn_m": 0.0, "lean_change_early_con_deg": 0})
+    assert r["score"] == 100 and r["measured"] == 4
+
+
+def test_horizontal_checks_count_less_from_a_bad_angle():
+    lift = get_lift("squat")
+    m = {"depth_margin": 0.1, "bar_vs_midfoot_turn_m": 0.0, "lean_change_early_con_deg": 0,
+         "knee_end_deg": 175, "drift_range_m": 0.30}  # bar path badly off
+    side_on = score_rep(lift, m, horizontal_factor=1.0)["score"]
+    angled = score_rep(lift, m, horizontal_factor=0.5)["score"]
+    assert angled > side_on
 
 
 def test_all_lifts_resolve():
