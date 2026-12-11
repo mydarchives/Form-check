@@ -28,6 +28,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             reps: int | None = None, height_cm: float | None = None, facing: str | None = None,
             midfoot_px: float | None = None, seed: tuple[float, float, float] | None = None,
             plate_cm: float = 45.0, out_dir: str | None = None, use_pose: bool = True,
+            stabilize: bool = True,
             render: bool = True, history_csv: str | None = None, session_date: str | None = None,
             model_path: str = P.DEFAULT_MODEL, verbose: bool = True) -> dict:
     spec = get_lift(lift)
@@ -40,12 +41,14 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
 
     # 1. body tracking
     pose = None
+    raw_pose = None
     if use_pose:
         if os.path.exists(model_path):
             _log("tracking body...", verbose)
             raw = P.track_pose(info, model_path)
             _log(f"  person found in {raw.detection_rate:.0%} of frames", verbose)
             if raw.detection_rate > 0.2:
+                raw_pose = raw
                 pose = P.smooth_pose(raw, info.fps)
             else:
                 warnings.append("person not detected in most frames: no joint angles")
@@ -69,7 +72,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         s = seed or B.find_seed(info, hint_xy=hint, r_range=r_range)
         if s is not None:
             _log(f"  plate at ({s[0]:.0f}, {s[1]:.0f}) r={s[2]:.0f}px; tracking...", verbose)
-            bar = B.track_plate(info, s)
+            bar = B.track_plate(info, s, hint=wrist)
             _log(f"  plate detected in {bar.hit_rate:.0%} of frames", verbose)
             if bar.hit_rate < 0.5 and wrist is not None:
                 warnings.append(f"plate only tracked in {bar.hit_rate:.0%} of frames: "
@@ -82,6 +85,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             raise RuntimeError("could not find a plate or a person to track")
         if bar.source == "plate" and plate_cm != 45.0:
             bar.r = bar.r * 45.0 / plate_cm  # so the 45 cm scale constant stays right
+            bar.raw[:, 2] *= 45.0 / plate_cm
         if bar.source == "plate" and pose is not None:
             torso = np.nanmedian(np.linalg.norm(pose.point(P.SIDE[side]["shoulder"])
                                                 - pose.point(P.SIDE[side]["hip"]), axis=1))
@@ -89,6 +93,28 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             if not 0.25 < ratio < 0.75:
                 warnings.append(f"plate radius is {ratio:.2f}x torso length; if it isn't a "
                                 "45 cm plate pass --plate-cm, distances scale with it")
+
+    # 2b. camera motion (gimbal / handheld): measure everything in a steady frame
+    pose_draw = pose  # original-frame landmarks, for drawing
+    cam = None
+    if stabilize:
+        from . import camera as CAM
+        _log("checking camera motion...", verbose)
+        boxes = CAM.person_boxes_from_pose(raw_pose.xy) if raw_pose is not None else None
+        plates = bar.raw if bar is not None and bar.source == "plate" else None
+        motion = CAM.estimate(info, boxes, plates)
+        mag = motion.magnitude(info.width, info.height)
+        moved = mag["max_shift_px"] > 0.01 * max(info.width, info.height) or mag["zoom_range"] > 1.02
+        _log(f"  camera shift up to {mag['max_shift_px']:.0f}px, zoom x{mag['zoom_range']:.2f}"
+             + (": compensating" if moved else ": steady"), verbose)
+        if moved:
+            cam = motion
+            warnings.append(f"camera moved (up to {mag['max_shift_px']:.0f}px, zoom x{mag['zoom_range']:.2f}); "
+                            "positions were measured against the background to cancel it")
+            if bar is not None:
+                bar = B.stabilize(bar, cam, info.fps)
+            if raw_pose is not None:
+                pose = P.smooth_pose(P.PoseTrack(cam.apply(raw_pose.xy), raw_pose.vis), info.fps)
 
     height_m = height_cm / 100 if height_cm else None
 
@@ -112,6 +138,12 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
     # 4. metrics + scores
     rep_rows = [rep_metrics(r, spec, ser, scene, info.fps) for r in rep_list]
     set_m = set_metrics(rep_rows, scene.m_per_px)
+    hid = [str(i + 1) for i, r in enumerate(rep_rows) if r.get("legs_hidden_at_turn")]
+    if hid:
+        warnings.append(f"hips/knees hidden (behind the plate or out of view) at the bottom of "
+                        f"rep{'s' if len(hid) > 1 else ''} {', '.join(hid)}: depth and leg angles "
+                        "there are not measured. Film from slightly further back or lower, or "
+                        "from the side where the plate doesn't cover the legs.")
     for r in rep_rows:
         r.update(score_rep(spec, r))
     fix = main_fix(rep_rows)
@@ -125,6 +157,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             "bar_source": bar.source if bar else spec.signal,
             "bar_hit_rate": bar.hit_rate if bar else None,
             "plate_radius_px": bar.radius_px if bar else None,
+            "camera_compensated": cam is not None,
         },
         "scene": {"side": scene.side, "facing": "right" if scene.facing > 0 else "left",
                   "midfoot_x_px": scene.midfoot_x, "m_per_px": scene.m_per_px,
@@ -146,7 +179,8 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         from .overlay import render as render_video
         _log("rendering overlay...", verbose)
         result["overlay"] = render_video(info, os.path.join(out_dir, "overlay.mp4"), spec.name,
-                                         ser, rep_rows, pose, scene.midfoot_x, speed_unit)
+                                         ser, rep_rows, pose_draw, scene.midfoot_x, speed_unit,
+                                         cam=cam)
     with open(os.path.join(out_dir, "result.json"), "w") as f:
         json.dump(result, f, indent=2, default=_json_default)
     from .report import markdown

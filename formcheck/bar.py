@@ -19,6 +19,7 @@ class BarTrack:
     r: np.ndarray          # detected radius per frame (raw, NaN if missed)
     found: np.ndarray      # bool per frame: circle actually detected (not interpolated)
     source: str            # "plate" or "wrist"
+    raw: np.ndarray | None = None  # (n, 3) unsmoothed x, y, r
 
     @property
     def radius_px(self) -> float:
@@ -99,16 +100,65 @@ def ring_coverage(mag: np.ndarray, x: float, y: float, r: float, n: int = 64) ->
     return float((peak > thr).mean())
 
 
-def track_plate(info: VideoInfo, seed: tuple[float, float, float], progress=None) -> BarTrack:
-    """Track the plate frame-by-frame in a window around its last position."""
+def relocate(frame: np.ndarray, r: float, near=None) -> tuple[float, float, float] | None:
+    """Search the whole frame for a plate of about radius r (full ring edge, best wins).
+    near: where the plate should be (the lifter's hands); far-away circles such as
+    ceiling lights are penalised and anything over 4 radii away is ignored."""
+    g = _gray(frame)
+    mag = _grad_mag(g)
+    best, best_s = None, 0.0
+    for x, y, cr in _hough(g, 0.85 * r, 1.15 * r, min_dist=r, param2=25):
+        cov = ring_coverage(mag, x, y, cr)
+        if cov < 0.5:  # not a full ring: texture, a partial arc, an occluded plate
+            continue
+        sc = cov
+        if near is not None and np.all(np.isfinite(near)):
+            dist = np.hypot(x - near[0], y - near[1]) / r
+            if dist > 4:
+                continue
+            sc /= 1.0 + dist
+        if sc > best_s:
+            best, best_s = (float(x), float(y), float(cr)), sc
+    return best
+
+
+def track_plate(info: VideoInfo, seed: tuple[float, float, float], progress=None,
+                hint: np.ndarray | None = None) -> BarTrack:
+    """Track the plate frame-by-frame in a window around its last position.
+
+    The seed gives the plate's size and typical position; its position in the first
+    frame is found by searching the whole frame, and after ~0.5 s of misses the plate
+    is searched for again everywhere (camera moved, or someone walked in front).
+    hint: (n, 2) per-frame position the plate should be near (the lifter's wrists);
+    a tracked circle that strays over 4 radii from it is dropped and searched for again."""
     n = info.n_frames
     xs, ys, rs = (np.full(n, np.nan) for _ in range(3))
     px, py, pr = seed
+    if hint is not None:
+        # wrists are noisy (hands behind the head, occlusion): use a 1 s running median
+        from scipy.ndimage import median_filter
+        hint = np.asarray(hint, float).copy()
+        k = max(3, int(info.fps) | 1)
+        for c in range(2):
+            col = hint[:, c]
+            ok = np.isfinite(col)
+            if ok.sum() > k:
+                col[ok] = median_filter(col[ok], size=k, mode="nearest")
     miss = 0
+    lost = True  # need a full-frame search before trusting the window
+    relocate_after = max(3, int(0.5 * info.fps))
     for i, frame in frames(info.path):
         if i >= n:
             xs, ys, rs = (np.append(a, np.nan) for a in (xs, ys, rs))
             n += 1
+        h_i = hint[i] if hint is not None and i < len(hint) and np.all(np.isfinite(hint[i])) else None
+        if lost or miss >= relocate_after:
+            found_at = relocate(frame, pr, near=h_i if h_i is not None else (px, py))
+            if found_at is None:
+                miss += 1
+                continue
+            px, py, _ = found_at
+            lost, miss = False, 0
         win = pr * (1.6 + 0.5 * min(miss, 6))
         x0, y0 = int(max(0, px - win - pr)), int(max(0, py - win - pr))
         x1 = int(min(frame.shape[1], px + win + pr))
@@ -123,11 +173,14 @@ def track_plate(info: VideoInfo, seed: tuple[float, float, float], progress=None
                 break
         if best is not None:
             cx, cy, cr = best[0] + x0, best[1] + y0, best[2]
-            if np.hypot(cx - px, cy - py) <= win:
+            strayed = h_i is not None and np.hypot(cx - h_i[0], cy - h_i[1]) > 4 * pr
+            if strayed:
+                lost = True
+            elif np.hypot(cx - px, cy - py) <= win:
                 xs[i], ys[i], rs[i] = cx, cy, cr
                 px, py = cx, cy
-                # follow slow radius changes, but never drift far from the seed size
-                pr = float(np.clip(0.8 * pr + 0.2 * cr, 0.8 * seed[2], 1.2 * seed[2]))
+                # follow slow radius changes (zoom), but never drift far from the seed size
+                pr = float(np.clip(0.8 * pr + 0.2 * cr, 0.7 * seed[2], 1.4 * seed[2]))
                 miss = 0
                 continue
         miss += 1
@@ -136,11 +189,19 @@ def track_plate(info: VideoInfo, seed: tuple[float, float, float], progress=None
     found = ~np.isnan(xs)
     refined = refine_radius(info, xs, ys, rs)
     if refined is not None:
-        rs = np.where(found, refined, np.nan)
-    gap = int(0.3 * info.fps)
-    x = smooth(fill_gaps(xs, gap), info.fps)
-    y = smooth(fill_gaps(ys, gap), info.fps)
-    return BarTrack(x, y, rs, found, "plate")
+        # keep per-frame changes (zoom) but correct the Hough bias
+        rs = rs * (refined / np.nanmedian(rs[found]))
+    return make_track(xs, ys, rs, info.fps, "plate")
+
+
+def make_track(xs, ys, rs, fps, source) -> BarTrack:
+    found = ~np.isnan(xs)
+    gap = int(0.3 * fps)
+    x = smooth(fill_gaps(xs, gap), fps)
+    y = smooth(fill_gaps(ys, gap), fps)
+    t = BarTrack(x, y, rs, found, source)
+    t.raw = np.stack([xs, ys, rs], 1)
+    return t
 
 
 def refine_radius(info: VideoInfo, xs, ys, rs, n_frames: int = 15) -> float | None:
@@ -182,7 +243,12 @@ def refine_radius(info: VideoInfo, xs, ys, rs, n_frames: int = 15) -> float | No
 
 def from_wrists(wrist_xy: np.ndarray, fps: float) -> BarTrack:
     """Fallback when no plate is visible: the hands hold the bar."""
-    x = smooth(fill_gaps(wrist_xy[:, 0], int(0.3 * fps)), fps)
-    y = smooth(fill_gaps(wrist_xy[:, 1], int(0.3 * fps)), fps)
-    found = ~np.isnan(wrist_xy[:, 0])
-    return BarTrack(x, y, np.full(len(x), np.nan), found, "wrist")
+    return make_track(wrist_xy[:, 0], wrist_xy[:, 1], np.full(len(wrist_xy), np.nan), fps, "wrist")
+
+
+def stabilize(track: BarTrack, cam, fps: float) -> BarTrack:
+    """Re-express the raw track in the camera-steady (frame 0) coordinates."""
+    raw = track.raw
+    xy = cam.apply(raw[:, :2])
+    r = raw[:, 2] * cam.scale()
+    return make_track(xy[:, 0], xy[:, 1], r, fps, track.source)

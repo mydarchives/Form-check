@@ -55,19 +55,27 @@ Overrides, if auto-detection gets it wrong:
 2. **Plate**: Hough circles on sampled frames. Candidates are ranked by (a) how often they show up
    at the same size, (b) how much of the ring has a clear edge (texture only makes partial arcs),
    and (c) whether they move (a stored plate or a wall clock doesn't). The plate size must fit the
-   lifter's torso length. Then it is tracked frame by frame in a search window, and the radius is
+   lifter's torso length. It is tracked frame by frame in a search window. When lost, it is
+   searched for again near the lifter's hands, so round ceiling lights don't steal it. The radius is
    refined by measuring the outer edge along 64 rays (Hough radii run about 5% small). If the
    plate is lost in more than half the frames, the wrists stand in for the bar.
-3. **Scale**: plate > lifter height > an assumed 50 cm torso (marked as rough in the report).
-4. **Reps**: displacement from the rest position, with peaks found by prominence. Rep edges are
+3. **Camera motion**: background corners (with the lifter and the plate masked out) are tracked
+   frame to frame. A shift/rotation/zoom fit, with outliers thrown out, maps every frame onto
+   frame 0, so a gimbal or handheld phone that follows the lifter doesn't hide the bar's movement
+   (the clip that prompted this tilted 230 px with each rep). Frames with too few or poorly
+   spread background points are assumed to have no camera motion.
+4. **Hidden joints**: when the hips or knees are behind the near plate, or the tracker is unsure
+   of them, depth and leg angles for that moment are reported as "not seen" and not scored.
+5. **Scale**: plate > lifter height > an assumed 50 cm torso (marked as rough in the report).
+6. **Reps**: displacement from the rest position, with peaks found by prominence. Rep edges are
    where motion starts or ends (4% of that rep's range). A second pass uses the standing frames
    to place mid-foot.
-5. **Metrics for each rep**: range of motion, up/down time, mean/peak upward speed, bar drift,
+7. **Metrics for each rep**: range of motion, up/down time, mean/peak upward speed, bar drift,
    bar vs mid-foot, joint angles at start/turn/end, depth margin, how much the torso tips forward
    early in the lift (hips shooting up), chin over bar, swing.
-6. **Set metrics**: velocity loss (best of the first two reps vs the last) → effort hint
+8. **Set metrics**: velocity loss (best of the first two reps vs the last) → effort hint
    (easy / moderate / hard / near failure).
-7. **Scoring**: each check is on target (1), borderline (0.5) or fix (0); rep score = mean × 100.
+9. **Scoring**: each check is on target (1), borderline (0.5) or fix (0); rep score = mean × 100.
    The thresholds are in `formcheck/lifts.py`, one list per lift. Edit them to suit your
    coaching.
 
@@ -85,7 +93,8 @@ pytest -q
 ```
 
 Unit tests cover angles, rep segmentation and scoring. Video tests cover synthetic plate videos
-with known range of motion, including a stationary decoy plate, motion blur and noise. The
+with known range of motion, including a stationary decoy plate, motion blur and noise, and a
+simulated camera that tilts and zooms to follow the bar. The
 end-to-end test uses a real photo of a person (MediaPipe's sample image) moved up and down with a
 plate attached.
 

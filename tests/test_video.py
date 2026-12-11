@@ -5,7 +5,7 @@ import pytest
 
 from formcheck import analyze
 from formcheck.pose import DEFAULT_MODEL, detect_image
-from tests.synth import PERSON, person_video, plate_video
+from tests.synth import PERSON, gimbal_video, person_video, plate_video
 
 HAVE_MODEL = os.path.exists(DEFAULT_MODEL)
 
@@ -38,6 +38,19 @@ def test_plate_ignores_static_plate_noise_and_blur(tmp_path):
         assert abs(rep["rom_m"] - gt["rom_m"]) / gt["rom_m"] < 0.1
 
 
+def test_camera_follow_is_cancelled(tmp_path):
+    vid = str(tmp_path / "gimbal.mp4")
+    gt = gimbal_video(vid, n_reps=3)
+    kw = dict(lift="squat", reps=3, use_pose=False, render=False, verbose=False)
+    steady = analyze(vid, out_dir=str(tmp_path / "a"), **kw)
+    raw = analyze(vid, out_dir=str(tmp_path / "b"), stabilize=False, **kw)
+    assert steady["tracking"]["camera_compensated"]
+    for rep in steady["reps"]:
+        assert abs(rep["rom_m"] - gt["rom_m"]) / gt["rom_m"] < 0.1
+    # without compensation the camera hides most of the movement
+    assert np.mean([r["rom_m"] for r in raw["reps"]]) < 0.6 * gt["rom_m"]
+
+
 def test_history_compare(tmp_path):
     hist = str(tmp_path / "hist.csv")
     v1, v2 = str(tmp_path / "a.mp4"), str(tmp_path / "b.mp4")
@@ -65,7 +78,10 @@ def test_pose_on_photo():
 def test_full_pipeline_with_person(tmp_path):
     vid = str(tmp_path / "person.mp4")
     gt = person_video(vid, n_reps=3)
-    r = analyze(vid, "squat", weight=135, reps=3, out_dir=str(tmp_path / "out"), verbose=False)
+    # the synthetic "background" is the photo itself, which moves with the person,
+    # so camera compensation would (correctly) cancel the motion: switch it off here
+    r = analyze(vid, "squat", weight=135, reps=3, out_dir=str(tmp_path / "out"),
+                stabilize=False, verbose=False)
     assert r["tracking"]["pose_detection_rate"] > 0.9
     assert len(r["reps"]) == 3
     assert r["scene"]["midfoot_x_px"] is not None

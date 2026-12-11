@@ -49,7 +49,10 @@ def markdown(r: dict) -> str:
             cells = []
             for x in r["reps"]:
                 cc = x["checks"][ci]
-                cells.append(f"{MARK[cc['status']]} {fmt_value(cc['value'], cc['unit'])}")
+                if cc["status"] == "n/a":
+                    cells.append("not seen")
+                else:
+                    cells.append(f"{MARK[cc['status']]} {fmt_value(cc['value'], cc['unit'])}")
             L.append(f"| {c['label']} | " + " | ".join(cells) + " |")
         L.append("")
 
@@ -71,7 +74,11 @@ def markdown(r: dict) -> str:
           f"angles from the {sc['side'] or '–'} side, lifter facing {sc['facing']}. "
           "2-D angles from one camera, typically within about ±5° on a clean side view.",
           f"- Bar: {tr['bar_source']}" + (f", detected in {tr['bar_hit_rate']:.0%} of frames"
-                                          if tr.get('bar_hit_rate') is not None else "") + ".",
+                                          if tr.get('bar_hit_rate') is not None else "")
+          + ("; camera motion cancelled against the background" if tr.get("camera_compensated") else "")
+          + ".",
+          "- Bar vs mid-foot uses the near plate, which lines up with the body only in a true side "
+          "view; drift (change within a rep) holds up better than the absolute offset.",
           f"- Scale: {sc['scale_source']}" + (f" ({sc['m_per_px'] * 1000:.2f} mm/px)" if sc['m_per_px'] else "") + ".",
           f"- Camera: {sc['camera']}" + (f" (L/R separation {sc['camera_ratio']:.2f} of torso)"
                                          if sc['camera_ratio'] is not None else "") + ".",

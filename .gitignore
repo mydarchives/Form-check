@@ -4,3 +4,4 @@ __pycache__/
 *_formcheck/
 models/*.task
 *.tmp.mp4
+sample_output/

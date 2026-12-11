@@ -95,6 +95,7 @@ class Series:
     vy: np.ndarray           # vertical speed, m/s (up positive) or px/s if no scale
     angles: dict[str, np.ndarray]
     points: dict[str, np.ndarray]
+    legs_hidden: np.ndarray | None = None  # per frame: hip/knee behind the plate or unsure
 
 
 def build_series(lift: LiftSpec, bar: BarTrack | None, pose: P.PoseTrack | None,
@@ -124,7 +125,17 @@ def build_series(lift: LiftSpec, bar: BarTrack | None, pose: P.PoseTrack | None,
         x, y = bar.x, bar.y
     k = scene.m_per_px or 1.0
     vy = -derivative(y, fps) * k
-    return Series(y=y, x=x, vy=vy, angles=angles, points=points)
+    legs_hidden = None
+    if points:
+        s_ = P.SIDE[scene.side]
+        vis = np.minimum(pose.vis[:, s_["hip"]], pose.vis[:, s_["knee"]])
+        legs_hidden = vis < 0.5
+        if bar is not None and bar.source == "plate":
+            r = np.where(np.isfinite(bar.r), bar.r, bar.radius_px)
+            for j in ("hip", "knee"):
+                d = np.hypot(points[j][:, 0] - bar.x, points[j][:, 1] - bar.y)
+                legs_hidden |= d < 1.05 * r
+    return Series(y=y, x=x, vy=vy, angles=angles, points=points, legs_hidden=legs_hidden)
 
 
 def _at(a: np.ndarray | None, i: int) -> float:
@@ -176,6 +187,13 @@ def rep_metrics(rep: Rep, lift: LiftSpec, ser: Series, scene: Scene, fps: float)
     m["lean_range_deg"] = m.get("lean_max_deg", np.nan) - m.get("lean_min_deg", np.nan)
 
     pts = ser.points
+    hidden = ser.legs_hidden
+    if hidden is not None:
+        # around the turn (+-3 frames): is the lower body actually visible?
+        w = hidden[max(0, t - 3):t + 4]
+        m["legs_hidden_at_turn"] = bool(w.mean() > 0.5)
+        m["legs_hidden_at_start"] = bool(hidden[s])
+        m["legs_hidden_at_end"] = bool(hidden[e])
     if pts:
         # depth: hip below knee, as a fraction of femur length (positive = below)
         femur = np.linalg.norm(pts["hip"][t] - pts["knee"][t])
@@ -193,6 +211,16 @@ def rep_metrics(rep: Rep, lift: LiftSpec, ser: Series, scene: Scene, fps: float)
         torso = np.nanmedian(np.linalg.norm(pts["shoulder"][s:e + 1] - pts["hip"][s:e + 1], axis=1))
         hx = pts["hips"][s:e + 1, 0]
         m["swing_ratio"] = float((np.nanmax(hx) - np.nanmin(hx)) / torso) if torso else np.nan
+    # don't report what the camera couldn't see
+    for when in ("turn", "start", "end"):
+        if m.get(f"legs_hidden_at_{when}"):
+            for j in ("knee", "hip", "lean", "shin"):
+                m[f"{j}_{when}_deg"] = float("nan")
+            if when == "turn":
+                m["depth_margin"] = float("nan")
+    con_start = t if lift.rest == "top" else s
+    if m.get("legs_hidden_at_turn" if con_start == t else "legs_hidden_at_start"):
+        m["lean_change_early_con_deg"] = float("nan")
     return m
 
 

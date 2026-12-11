@@ -31,7 +31,9 @@ def _pt(p):
 
 
 def render(info: VideoInfo, out_path: str, lift_name: str, series, reps: list[dict],
-           pose: PoseTrack | None, midfoot_x: float | None, speed_unit: str) -> str:
+           pose: PoseTrack | None, midfoot_x: float | None, speed_unit: str, cam=None) -> str:
+    """series / midfoot_x are in analysis coordinates (camera-steadied if cam is given);
+    pose is in original frame coordinates."""
     h, w = info.height, info.width
     s = h / 1080.0 * 1.2
     tmp = out_path + ".tmp.mp4"
@@ -40,6 +42,15 @@ def render(info: VideoInfo, out_path: str, lift_name: str, series, reps: list[di
     for k, r in enumerate(reps):
         rep_of[r["start"]:r["end"] + 1] = k
     done_scores: list = []
+
+    def to_frame(i, pts):
+        """analysis coords -> frame i pixels"""
+        pts = np.asarray(pts, float).reshape(-1, 2)
+        if cam is None:
+            return pts
+        A, t = cam.to_ref[i, :, :2], cam.to_ref[i, :, 2]
+        return (pts - t) @ np.linalg.inv(A).T
+
     for i, f in frames(info.path):
         if i >= len(series.y):
             break
@@ -55,17 +66,20 @@ def render(info: VideoInfo, out_path: str, lift_name: str, series, reps: list[di
                     cv2.circle(f, p, max(3, int(4 * s)), CYAN, -1, cv2.LINE_AA)
         # mid-foot line
         if midfoot_x is not None and np.isfinite(midfoot_x):
-            x = int(midfoot_x)
-            for y0 in range(0, h, int(30 * s) or 1):
-                cv2.line(f, (x, y0), (x, y0 + int(15 * s)), (200, 200, 200), 1, cv2.LINE_AA)
+            (ax, ay), (bx, by) = to_frame(i, [[midfoot_x, 0], [midfoot_x, h]])
+            for k in range(0, 36, 2):
+                p0 = (int(ax + (bx - ax) * k / 36), int(ay + (by - ay) * k / 36))
+                p1 = (int(ax + (bx - ax) * (k + 1) / 36), int(ay + (by - ay) * (k + 1) / 36))
+                cv2.line(f, p0, p1, (200, 200, 200), 1, cv2.LINE_AA)
         # bar path for the current rep (or the last 2 s)
         k = rep_of[i]
         lo = reps[k]["start"] if k >= 0 else max(0, i - int(2 * info.fps))
         path = np.stack([series.x[lo:i + 1], series.y[lo:i + 1]], 1)
-        path = path[np.all(np.isfinite(path), 1)].astype(np.int32)
+        path = path[np.all(np.isfinite(path), 1)]
+        path = to_frame(i, path).astype(np.int32) if len(path) else path.astype(np.int32)
         if len(path) > 1:
             cv2.polylines(f, [path], False, CYAN, max(2, int(4 * s)), cv2.LINE_AA)
-        p = _pt((series.x[i], series.y[i]))
+        p = _pt(to_frame(i, [series.x[i], series.y[i]])[0])
         if p:
             cv2.circle(f, p, max(5, int(9 * s)), (0, 0, 255), -1, cv2.LINE_AA)
         # completed reps

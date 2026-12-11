@@ -24,6 +24,7 @@ def main(argv=None) -> int:
     p.add_argument("--history", help="CSV of past sessions to compare with and append to")
     p.add_argument("--date", help="session date for the history row (default today)")
     p.add_argument("--no-pose", action="store_true")
+    p.add_argument("--no-stabilize", action="store_true", help="skip camera-motion compensation")
     p.add_argument("--no-video", action="store_true", help="skip rendering the overlay")
     p.add_argument("-q", "--quiet", action="store_true")
     a = p.parse_args(argv)
@@ -33,7 +34,7 @@ def main(argv=None) -> int:
         r = analyze(a.video, a.lift, weight=a.weight, unit=a.unit, reps=a.reps,
                     height_cm=a.height_cm, facing=a.facing, midfoot_px=a.midfoot_px, seed=seed,
                     plate_cm=a.plate_cm, out_dir=a.out, use_pose=not a.no_pose,
-                    render=not a.no_video, history_csv=a.history, session_date=a.date,
+                    render=not a.no_video, stabilize=not a.no_stabilize, history_csv=a.history, session_date=a.date,
                     verbose=not a.quiet)
     except (RuntimeError, ValueError, FileNotFoundError) as e:
         print(f"error: {e}", file=sys.stderr)

@@ -77,3 +77,36 @@ def person_video(path, n_reps=3, fps=30, size=(1280, 720), r=50, amp=110):
         vw.write(img)
     vw.release()
     return {"n_reps": n_reps, "rom_m": amp * 0.225 / r, "radius": r, "fps": fps, "n": n}
+
+
+def gimbal_video(path, n_reps=3, fps=30, size=(720, 1280), r=110, amp=330, follow=0.6):
+    """Plate in front of a textured gym-like background; the camera tilts to follow
+    the bar (follow=0.6 cancels 60% of its on-screen motion) and zooms slightly."""
+    w, h = size
+    rng = np.random.default_rng(1)
+    big = np.full((h * 2, w * 2, 3), 140, np.uint8)
+    for _ in range(900):  # clutter: racks, plates on the wall, posters
+        x, y = rng.integers(0, w * 2), rng.integers(0, h * 2)
+        c = tuple(int(v) for v in rng.integers(30, 230, 3))
+        if rng.random() < 0.7:
+            cv2.rectangle(big, (x, y), (x + rng.integers(10, 80), y + rng.integers(10, 80)), c, -1)
+        else:
+            cv2.line(big, (x, y), (x + rng.integers(-90, 90), y + rng.integers(-90, 90)), c, 3)
+    n = int((1.0 + n_reps * 2.6 + 1.0) * fps)
+    d = rep_curve(n, fps, n_reps, amp)
+    vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    for i in range(n):
+        cam_dy = follow * d[i]                 # camera tilts down with the bar
+        zoom = 1.0 + 0.03 * d[i] / amp         # and zooms in a little
+        M = np.array([[zoom, 0, -w / 2 * zoom + w / 2 - 0], [0, zoom, -(h / 2 + cam_dy) * zoom + h / 2]])
+        M[:, 2] += [-w / 2 * 0, 0]
+        world = big[h // 2: h // 2 + h * 1, w // 2: w // 2 + w].copy()
+        # draw the plate in world coords, then view the world through the camera
+        world_full = big.copy()
+        draw_plate(world_full, w // 2 + w * 0.5, h // 2 + h * 0.35 + d[i], r)
+        Mf = M.copy()
+        Mf[:, 2] -= M[:, :2] @ np.array([w // 2, h // 2])
+        img = cv2.warpAffine(world_full, Mf, (w, h))
+        vw.write(img)
+    vw.release()
+    return {"n_reps": n_reps, "rom_m": amp * 0.225 / r, "radius": r, "fps": fps, "n": n}

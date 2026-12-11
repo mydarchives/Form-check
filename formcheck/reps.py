@@ -58,6 +58,10 @@ def segment(y: np.ndarray, fps: float, rest: str, min_rom_px: float,
         e_idx = np.where(after <= thr2)[0]
         start = lo + int(s_idx[-1]) if len(s_idx) else lo
         end = p + int(e_idx[0]) if len(e_idx) else hi
+        while start < p and not np.isfinite(y[start]):
+            start += 1
+        while end > p and not np.isfinite(y[end]):
+            end -= 1
         if end - start < 0.3 * fps:
             continue
         reps.append(Rep(start, int(p), end))
