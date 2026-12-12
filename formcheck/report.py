@@ -95,7 +95,12 @@ def markdown(r: dict) -> str:
           "the confidence (high from 80% of the check weight, medium from 50%, else low) says how much "
           "of the score could be checked"
           + (f"; forward/back checks count x{s['horizontal_weight']:g} for this camera"
-             if s.get("horizontal_weight", 1) != 1 else "") + "."]
+             if s.get("horizontal_weight", 1) != 1 else "") + ".",
+          "- Where the standards come from: depth and lockout follow powerlifting competition rules "
+          "(IPF); bar speed and slow-down follow velocity-based training research (González-Badillo "
+          "& Sánchez-Medina); bar over mid-foot and hip timing are coaching conventions; the exact "
+          "borderline lines and weights are our estimates. Full list: README, \"Where the standards "
+          "come from\"."]
     if r["warnings"]:
         L += ["", "## Warnings", ""] + [f"- {w}" for w in r["warnings"]]
     return "\n".join(L) + "\n"

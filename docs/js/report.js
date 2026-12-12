@@ -64,7 +64,8 @@ export function renderHTML(r, vsHistory) {
     <li>Bar vs mid-foot uses the near plate, which lines up with the body only in a true side view; drift (change within a rep) holds up better than the absolute offset.</li>
     <li>Scale: ${sc.scale_source}${sc.m_per_px ? ` (${(sc.m_per_px * 1000).toFixed(2)} mm/px)` : ""}. Camera: ${sc.camera}.</li>
     <li>Not measured: spine rounding, movement out of the camera plane, grip/foot width.</li>
-    <li>Scoring: each check earns partial credit (full at its target, half at the borderline line) and is weighted by importance; a rep's score averages the checks that could be measured. Confidence is high when at least 80% of the check weight was measured, medium from 50%, otherwise low${s.horizontal_weight && s.horizontal_weight !== 1 ? `. Forward/back checks count ×${s.horizontal_weight} for this camera` : ""}.</li></ul></details>`;
+    <li>Scoring: each check earns partial credit (full at its target, half at the borderline line) and is weighted by importance; a rep's score averages the checks that could be measured. Confidence is high when at least 80% of the check weight was measured, medium from 50%, otherwise low${s.horizontal_weight && s.horizontal_weight !== 1 ? `. Forward/back checks count ×${s.horizontal_weight} for this camera` : ""}.</li>
+    <li>Where the standards come from: depth and lockout follow powerlifting competition rules (IPF); bar speed and slow-down follow velocity-based training research (González-Badillo &amp; Sánchez-Medina); bar over mid-foot and hip timing are coaching conventions; the exact borderline lines and weights are our estimates. <a href="https://github.com/mydarchives/Form-check#where-the-standards-come-from">Full list</a>.</li></ul></details>`;
   return h;
 }
 

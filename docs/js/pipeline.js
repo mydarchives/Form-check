@@ -9,6 +9,7 @@ import { blurred, CameraTracker, findSeed, gradMag, makeGray, PlateTracker } fro
 import { FrameGrabber } from "./video.js";
 
 const MIN_ROM_M = 0.08;
+const MAX_BAR_SPEED = 2.5; // m/s; faster than any barbell rep
 let landmarker = null;
 
 export async function getCv() {
@@ -78,10 +79,14 @@ export async function analyze(video, opts, progress = () => {}) {
     if (sPose.length) {
       const sp = { n: sPose.length, xy: new Float64Array(sPose.length * 66), vis: new Float64Array(sPose.length * 33) };
       sPose.forEach((p, k) => { sp.xy.set(p.xy, k * 66); sp.vis.set(p.vis, k * 33); });
-      const side = visibleSide(sp), wr = point(sp, SIDE[side].wrist);
-      hint = [nanMedian(wr.x), nanMedian(wr.y)];
-      const t = torsoLen(sp, side);
-      if (isFin(t)) rRange = [0.25 * t, 0.75 * t];
+      // both wrists: from an angled camera the near plate can be by either hand
+      hint = [15, 16].map((j) => { const wr = point(sp, j); return [nanMedian(wr.x), nanMedian(wr.y)]; });
+      const t = torsoLen(sp, visibleSide(sp));
+      // a 45 cm plate's radius is roughly 0.3-0.65x the shoulder-hip length. The desktop
+      // version allows up to 0.75x; the browser's lighter pose model, run on fewer and
+      // smaller frames, reads the torso shorter (on an angled bench clip, 91 vs 106 px),
+      // so allow more here
+      if (isFin(t)) rRange = [0.25 * t, 1.05 * t];
     }
     seed = opts.seed || findSeed(cv, samples, hint, rRange, Math.min(w, h));
     samples.forEach((s) => s.gray.delete());
@@ -92,7 +97,6 @@ export async function analyze(video, opts, progress = () => {}) {
   const plate = seed ? new PlateTracker(cv, seed, fps, n) : null;
   const cam = opts.stabilize === false ? null : new CameraTracker(cv, n, Math.min(1, 640 / Math.max(w, h)));
   const wristHist = [];
-  let sideGuess = null;
   const t0 = performance.now();
   for (let i = 0; i < n; i++) {
     const img = await grab.grab(i, fps);
@@ -105,12 +109,11 @@ export async function analyze(video, opts, progress = () => {}) {
         x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
       const bw = x1 - x0, bh = y1 - y0;
       box = [x0 - 0.25 * bw, y0 - 0.25 * bh, x1 + 0.25 * bw, y1 + 0.25 * bh];
-      if (!sideGuess) sideGuess = (p.vis[11] + p.vis[23] + p.vis[25]) >= (p.vis[12] + p.vis[24] + p.vis[26]) ? "left" : "right";
-      const wj = SIDE[sideGuess].wrist;
-      wristHist.push([p.xy[2 * wj], p.xy[2 * wj + 1]]);
+      // both wrists (the near plate can be by either hand from an angled camera); they are
+      // noisy (hands behind the head), so use the median of the last second of each
+      wristHist.push([15, 16].map((j) => [p.xy[2 * j], p.xy[2 * j + 1]]));
       if (wristHist.length > fps) wristHist.shift();
-      // wrists are noisy (hands behind the head): use the median of the last second
-      hint = [nanMedian(wristHist.map((q) => q[0])), nanMedian(wristHist.map((q) => q[1]))];
+      hint = [0, 1].map((k) => [nanMedian(wristHist.map((q) => q[k][0])), nanMedian(wristHist.map((q) => q[k][1]))]);
     }
     const g = makeGray(cv, img);
     let b = null;
@@ -212,7 +215,21 @@ export async function analyze(video, opts, progress = () => {}) {
   warnings.push(...repWarn, ...scene.notes);
   if (offBarS >= 0.5) warnings.push(`ignored ${offBarS.toFixed(1)} s with the hands off the bar (getting on or off)`);
 
-  const rows = reps.map((r) => repMetrics(r, lift, ser, scene, fps));
+  let rows = reps.map((r) => repMetrics(r, lift, ser, scene, fps));
+  // a barbell can't do a rep in under half a second or move over 2.5 m/s: that is the
+  // tracker jumping between circles, not a rep
+  if (lift.signal === "bar" && bar && bar.source === "plate") {
+    const ok = reps.map((r) => {
+      let mx = 0;
+      for (let i = r.start; i <= r.end; i++) if (isFin(ser.vy[i])) mx = Math.max(mx, Math.abs(ser.vy[i]));
+      return !((r.end - r.start) / fps < 0.5 || (scene.m_per_px && mx > MAX_BAR_SPEED));
+    });
+    const bad = ok.filter((v) => !v).length;
+    if (bad) {
+      warnings.push(`ignored ${bad} movement${bad > 1 ? "s" : ""} too fast to be a rep (the plate tracker jumped)`);
+      rows = rows.filter((_, k) => ok[k]); reps = reps.filter((_, k) => ok[k]);
+    }
+  }
   const set = setMetrics(rows, scene.m_per_px);
   // horizontal checks are less trustworthy from an angled or moving camera
   const hFactor = ["borderline", "not side-on"].includes(scene.camera_ok) ? 0.5 : camUsed ? 0.75 : 1;

@@ -35,6 +35,17 @@ class BarTrack:
 MAX_HAND_DIST = 2.5
 
 
+def _near_dist(x: float, y: float, pts) -> float | None:
+    """Distance from (x, y) to the nearest of several points (e.g. both wrists), or None."""
+    if pts is None:
+        return None
+    pts = np.atleast_2d(np.asarray(pts, float))
+    ok = np.all(np.isfinite(pts), axis=1)
+    if not ok.any():
+        return None
+    return float(np.min(np.hypot(pts[ok, 0] - x, pts[ok, 1] - y)))
+
+
 def _gray(frame: np.ndarray) -> np.ndarray:
     g = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
     return cv2.medianBlur(g, 5)
@@ -49,7 +60,8 @@ def _hough(gray, rmin, rmax, min_dist, param2=40):
 def find_seed(info: VideoInfo, n_samples: int = 24, hint_xy=None,
               r_range: tuple[float, float] | None = None) -> tuple[float, float, float] | None:
     """Find the plate automatically: the largest circle that keeps showing up at a
-    consistent size across sampled frames. hint_xy (e.g. the lifter's wrist) breaks ties;
+    consistent size across sampled frames. hint_xy (the lifter's wrists, one or several
+    points; the nearest counts) breaks ties;
     r_range (px) limits plausible radii, e.g. from the lifter's torso length."""
     h = min(info.width, info.height)
     rmin, rmax = r_range if r_range else (0.05 * h, 0.32 * h)
@@ -77,8 +89,9 @@ def find_seed(info: VideoInfo, n_samples: int = 24, hint_xy=None,
         # the bar moves; a clock or a plate on a storage rack doesn't
         moving = min(1.0, float(np.std(sim[:, 2])) / (0.3 * r))
         score *= 0.2 + 0.8 * moving
-        if hint_xy is not None and np.all(np.isfinite(hint_xy)):
-            score *= 1.0 / (1.0 + 0.25 * np.hypot(x - hint_xy[0], y - hint_xy[1]) / r)
+        d = _near_dist(x, y, hint_xy)
+        if d is not None:
+            score *= 1.0 / (1.0 + 0.25 * d / r)
         if score > best_score:
             best_score, best = score, (float(np.median(sim[:, 1])), float(np.median(sim[:, 2])),
                                        float(np.median(sim[:, 3])))
@@ -107,8 +120,9 @@ def ring_coverage(mag: np.ndarray, x: float, y: float, r: float, n: int = 64) ->
 
 def relocate(frame: np.ndarray, r: float, near=None) -> tuple[float, float, float] | None:
     """Search the whole frame for a plate of about radius r (full ring edge, best wins).
-    near: where the plate should be (the lifter's hands); far-away circles such as
-    ceiling lights are penalised and anything over MAX_HAND_DIST radii away is ignored."""
+    near: where the plate should be (the lifter's hands, or where it was last seen);
+    far-away circles such as ceiling lights are penalised and anything over MAX_HAND_DIST
+    radii away is ignored."""
     g = _gray(frame)
     mag = _grad_mag(g)
     best, best_s = None, 0.0
@@ -117,8 +131,9 @@ def relocate(frame: np.ndarray, r: float, near=None) -> tuple[float, float, floa
         if cov < 0.5:  # not a full ring: texture, a partial arc, an occluded plate
             continue
         sc = cov
-        if near is not None and np.all(np.isfinite(near)):
-            dist = np.hypot(x - near[0], y - near[1]) / r
+        d = _near_dist(x, y, near)
+        if d is not None:
+            dist = d / r
             if dist > MAX_HAND_DIST:
                 continue
             sc /= 1.0 + dist
@@ -134,7 +149,8 @@ def track_plate(info: VideoInfo, seed: tuple[float, float, float], progress=None
     The seed gives the plate's size and typical position; its position in the first
     frame is found by searching the whole frame, and after ~0.5 s of misses the plate
     is searched for again everywhere (camera moved, or someone walked in front).
-    hint: (n, 2) per-frame position the plate should be near (the lifter's wrists);
+    hint: (n, 2) or (n, k, 2) per-frame positions the plate should be near (the lifter's
+    wrists; the nearest one counts, so it doesn't matter which arm is the near one);
     a tracked circle that strays over MAX_HAND_DIST radii from it is dropped and searched for again."""
     n = info.n_frames
     xs, ys, rs = (np.full(n, np.nan) for _ in range(3))
@@ -143,60 +159,139 @@ def track_plate(info: VideoInfo, seed: tuple[float, float, float], progress=None
         # wrists are noisy (hands behind the head, occlusion): use a 1 s running median
         from scipy.ndimage import median_filter
         hint = np.asarray(hint, float).copy()
+        if hint.ndim == 2:
+            hint = hint[:, None, :]
         k = max(3, int(info.fps) | 1)
-        for c in range(2):
-            col = hint[:, c]
-            ok = np.isfinite(col)
-            if ok.sum() > k:
-                col[ok] = median_filter(col[ok], size=k, mode="nearest")
+        for j in range(hint.shape[1]):
+            for c in range(2):
+                col = hint[:, j, c]
+                ok = np.isfinite(col)
+                if ok.sum() > k:
+                    col[ok] = median_filter(col[ok], size=k, mode="nearest")
+    seg = np.full(n, -1)  # which stretch of tracking each frame belongs to
+    hand_d = np.full(n, np.nan)  # distance from the tracked circle to the nearest wrist
+    cur_seg = -1
+    last_i = -10 ** 9  # last frame the plate was found in
+    strayed_out = False  # lost because the tracked circle left the hands
     miss = 0
     lost = True  # need a full-frame search before trusting the window
     relocate_after = max(3, int(0.5 * info.fps))
     for i, frame in frames(info.path):
         if i >= n:
             xs, ys, rs = (np.append(a, np.nan) for a in (xs, ys, rs))
+            seg = np.append(seg, -1)
+            hand_d = np.append(hand_d, np.nan)
             n += 1
-        h_i = hint[i] if hint is not None and i < len(hint) and np.all(np.isfinite(hint[i])) else None
+        h_i = hint[i] if hint is not None and i < len(hint) and np.isfinite(hint[i]).all(axis=1).any() else None
         if lost or miss >= relocate_after:
-            found_at = relocate(frame, pr, near=h_i if h_i is not None else (px, py))
+            # first search: near the seed (a median over the whole clip); within a second of
+            # losing it in a miss: where it was last seen (the far hand can be by another
+            # circle); otherwise near the hands, or where it was last seen
+            if cur_seg < 0:
+                near = (seed[0], seed[1])
+            elif (i - last_i <= info.fps and not strayed_out) or h_i is None:
+                near = (px, py)
+            else:
+                near = h_i
+            found_at = relocate(frame, pr, near=near)
             if found_at is None:
                 miss += 1
                 continue
             px, py, _ = found_at
             lost, miss = False, 0
-        win = pr * (1.6 + 0.5 * min(miss, 6))
+            cur_seg += 1
+        # how far the plate can move in the image in one frame: the bar moves at most ~3 m/s
+        # (13 plate radii per second; the plate is 45 cm, 2 radii, across), and a camera
+        # following the lifter adds its own motion, so allow about twice that
+        win = pr * (max(0.8, 30.0 / info.fps) + 0.5 * min(miss, 6))
         x0, y0 = int(max(0, px - win - pr)), int(max(0, py - win - pr))
         x1 = int(min(frame.shape[1], px + win + pr))
         y1 = int(min(frame.shape[0], py + win + pr))
         roi = _gray(frame[y0:y1, x0:x1])
         best = None
         for p2 in (40, 30, 22):
-            cs = list(_hough(roi, pr * 0.85, pr * 1.15, min_dist=pr, param2=p2))
+            lo, hi = max(0.85 * pr, 0.8 * seed[2]), min(1.15 * pr, 1.2 * seed[2])
+            cs = list(_hough(roi, lo, hi, min_dist=pr, param2=p2))
             if cs:
                 cs.sort(key=lambda c: np.hypot(c[0] + x0 - px, c[1] + y0 - py))
                 best = cs[0]
                 break
         if best is not None:
             cx, cy, cr = best[0] + x0, best[1] + y0, best[2]
-            strayed = h_i is not None and np.hypot(cx - h_i[0], cy - h_i[1]) > MAX_HAND_DIST * pr
+            d_h = _near_dist(cx, cy, h_i)
+            strayed = d_h is not None and d_h > MAX_HAND_DIST * pr
             if strayed:
-                lost = True
+                lost = strayed_out = True
             elif np.hypot(cx - px, cy - py) <= win:
                 xs[i], ys[i], rs[i] = cx, cy, cr
+                seg[i] = cur_seg
+                if d_h is not None:
+                    hand_d[i] = d_h
                 px, py = cx, cy
+                last_i, strayed_out = i, False
                 # follow slow radius changes (zoom), but never drift far from the seed size
-                pr = float(np.clip(0.8 * pr + 0.2 * cr, 0.7 * seed[2], 1.4 * seed[2]))
+                pr = float(np.clip(0.8 * pr + 0.2 * cr, 0.8 * seed[2], 1.2 * seed[2]))
                 miss = 0
                 continue
         miss += 1
         if progress and i % 30 == 0:
             progress(i, n)
+    drop_inconsistent_segments(xs, ys, rs, seg, pr, info.fps, hand_d)
     found = ~np.isnan(xs)
     refined = refine_radius(info, xs, ys, rs)
-    if refined is not None:
-        # keep per-frame changes (zoom) but correct the Hough bias
-        rs = rs * (refined / np.nanmedian(rs[found]))
+    if found.any():
+        # keep per-frame changes (zoom) but correct the Hough bias. The seed radius is a
+        # median over the whole clip, so the final size stays close to it: Hough runs ~5%
+        # small, but an edge measured much further out is the rack or another plate.
+        med = np.nanmedian(rs[found])
+        target = refined if refined is not None else med
+        target = float(np.clip(target, 0.95 * seed[2], 1.12 * seed[2]))
+        rs = rs * (target / med)
     return make_track(xs, ys, rs, info.fps, "plate")
+
+
+def drop_inconsistent_segments(xs, ys, rs, seg, r: float, fps: float,
+                               hand_d: np.ndarray | None = None) -> None:
+    """After a full-frame search the tracker may pick up a different circle. Where one
+    stretch of tracking ends and the next starts further away than the bar could have moved
+    in the time between, one of them may be the wrong circle (in place):
+    - with hand positions (hand_d: per-frame distance to the nearest wrist), drop the stretch
+      that stays clearly further from the hands; if both stay as close (a camera that moved
+      between them), keep both;
+    - without them, drop the shorter."""
+    def hand(s):
+        if hand_d is None:
+            return np.nan
+        v = hand_d[seg == s]
+        return float(np.nanmedian(v)) / r if np.isfinite(v).any() else np.nan
+    kept = set()
+    while True:
+        ids = [s for s in np.unique(seg[seg >= 0])]
+        spans = []
+        for s in ids:
+            f = np.where(seg == s)[0]
+            spans.append((f[0], f[-1], len(f), s))
+        spans.sort()
+        changed = False
+        for (a0, a1, na, sa), (b0, b1, nb, sb) in zip(spans[:-1], spans[1:]):
+            jump = np.hypot(xs[b0] - xs[a1], ys[b0] - ys[a1])
+            allowed = r * (0.5 + 4.0 * (b0 - a1) / fps)  # bars average well under 1 m/s
+            if jump > allowed and (sa, sb) not in kept:
+                ha, hb = hand(sa), hand(sb)
+                if np.isfinite(ha) and np.isfinite(hb):
+                    if max(ha, hb) < 0.8 or max(ha, hb) < 1.5 * min(ha, hb):
+                        kept.add((sa, sb))  # both by the hands: the camera moved
+                        continue
+                    drop = sa if ha > hb else sb
+                else:
+                    drop = sa if na < nb else sb
+                k = seg == drop
+                xs[k] = ys[k] = rs[k] = np.nan
+                seg[k] = -1
+                changed = True
+                break
+        if not changed:
+            return
 
 
 def make_track(xs, ys, rs, fps, source) -> BarTrack:

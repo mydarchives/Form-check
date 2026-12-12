@@ -127,6 +127,23 @@ Overrides, if auto-detection gets it wrong:
    So a hard camera angle still gives a score, flagged as less complete. Thresholds and weights are in `formcheck/lifts.py`
    (and `docs/js/lifts.js`).
 
+## Where the standards come from
+
+Each check is one of three kinds. The report's numbers look exact, but many of the lines
+between "on target", "borderline" and "fix" are judgment calls, and this says which.
+
+| Check | Basis | Source |
+|---|---|---|
+| Squat depth (hip crease below the top of the knee); bench: bar to the chest and elbows locked; deadlift: knees and hips locked | **Competition rules** | IPF Technical Rules Book (the same standards USAPL uses) |
+| Pull-up from a dead hang with the chin over the bar | **Test rules** | Standard pull-up test rules, e.g. military fitness tests |
+| Bar speed, slow-down % and the effort hint (under 10% easy, 10-20% moderate, 20-35% hard, over 35% near failure) | **Research**, with our own cut-offs | González-Badillo & Sánchez-Medina 2010 (Int J Sports Med 31:347); Sánchez-Medina & González-Badillo 2011 (Med Sci Sports Exerc 43:1725); Pareja-Blanco et al. 2017 (Scand J Med Sci Sports 27:724) |
+| Bench bar path: no "vertical" check, because skilled lifters press in a slight curve toward the shoulders | **Research** | Madsen & McLaughlin 1984 (Med Sci Sports Exerc 16:376) |
+| Bar over mid-foot (squat, deadlift), chest and hips rising together, bar close to the legs | **Coaching convention**, from balance mechanics (the bar's load stays over the base of support) | Common strength-coaching practice; not one specific study |
+| Exact numbers: elbow 90° on dips, 1 s descent, 80% shrug, ±5 cm touch point, all borderline lines, the check weights | **Our estimates** | Chosen to match the coaching cues above; not taken from a study |
+
+Body landmarks come from Google's MediaPipe Pose Landmarker. It has no points along the spine,
+so back rounding isn't measured.
+
 ## Accuracy notes
 
 - Angles are 2-D from one camera: good to roughly ±5° on a clean side view. The report warns when

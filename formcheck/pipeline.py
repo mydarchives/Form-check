@@ -17,6 +17,7 @@ from .scoring import main_fix, score_rep, confidence
 from .video import probe
 
 MIN_ROM_M = 0.08
+MAX_BAR_SPEED = 2.5  # m/s; faster than any barbell rep
 
 
 def _log(msg, verbose):
@@ -60,7 +61,10 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
     if spec.signal == "bar":
         side = pose.visible_side() if pose else None
         wrist = pose.point(P.SIDE[side]["wrist"]) if pose else None
-        hint = np.nanmedian(wrist, axis=0) if wrist is not None else None
+        # both wrists: from an angled camera the near plate can be by either hand
+        wrists = (np.stack([pose.point(P.L_WRIST), pose.point(P.R_WRIST)], axis=1)
+                  if pose else None)
+        hint = np.nanmedian(wrists, axis=0) if wrists is not None else None
         r_range = None
         if pose is not None:
             # a 45 cm plate's radius is roughly 0.3-0.65x the shoulder-hip length
@@ -72,7 +76,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         s = seed or B.find_seed(info, hint_xy=hint, r_range=r_range)
         if s is not None:
             _log(f"  plate at ({s[0]:.0f}, {s[1]:.0f}) r={s[2]:.0f}px; tracking...", verbose)
-            bar = B.track_plate(info, s, hint=wrist)
+            bar = B.track_plate(info, s, hint=wrists)
             _log(f"  plate detected in {bar.hit_rate:.0%} of frames", verbose)
             if bar.hit_rate < 0.5 and wrist is not None:
                 warnings.append(f"plate only tracked in {bar.hit_rate:.0%} of frames: "
@@ -146,6 +150,20 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
 
     # 4. metrics + scores
     rep_rows = [rep_metrics(r, spec, ser, scene, info.fps) for r in rep_list]
+    # a barbell can't do a rep in under half a second or move over 2.5 m/s: that is the
+    # tracker jumping between circles, not a rep
+    if spec.signal == "bar" and bar is not None and bar.source == "plate":
+        keep = []
+        for r, row in zip(rep_list, rep_rows):
+            seg = np.abs(ser.vy[r.start:r.end + 1])
+            fast = scene.m_per_px and np.any(np.isfinite(seg)) and np.nanmax(seg) > MAX_BAR_SPEED
+            keep.append(not ((r.end - r.start) / info.fps < 0.5 or fast))
+        if not all(keep):
+            n_bad = keep.count(False)
+            warnings.append(f"ignored {n_bad} movement{'s' if n_bad > 1 else ''} too fast to be a "
+                            "rep (the plate tracker jumped)")
+            rep_list = [r for r, k in zip(rep_list, keep) if k]
+            rep_rows = [row for row, k in zip(rep_rows, keep) if k]
     set_m = set_metrics(rep_rows, scene.m_per_px)
     hid = [str(i + 1) for i, r in enumerate(rep_rows) if r.get("legs_hidden_at_turn")]
     if hid:

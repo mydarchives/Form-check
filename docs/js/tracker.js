@@ -85,10 +85,23 @@ export function findSeed(cv, samples, hint, rRange, frameMin) {
     const ys = sim.map((c) => c[2]), my = ys.reduce((a, b) => a + b, 0) / ys.length;
     const std = Math.sqrt(ys.reduce((a, b) => a + (b - my) ** 2, 0) / ys.length);
     score *= 0.2 + 0.8 * Math.min(1, std / (0.3 * r));
-    if (hint && Number.isFinite(hint[0])) score *= 1 / (1 + 0.25 * Math.hypot(x - hint[0], y - hint[1]) / r);
+    const d = nearDist(x, y, hint);
+    if (d !== null) score *= 1 / (1 + 0.25 * d / r);
     if (score > bestScore) { bestScore = score; best = [med(1), med(2), med(3)]; }
   }
   return bestScore < 0.05 ? null : best;
+}
+
+// distance from (x, y) to the nearest of several points ([[x, y], ...], e.g. both wrists)
+function nearDist(x, y, pts) {
+  if (!pts) return null;
+  const list = Array.isArray(pts[0]) ? pts : [pts];
+  let best = null;
+  for (const p of list) if (p && Number.isFinite(p[0]) && Number.isFinite(p[1])) {
+    const d = Math.hypot(x - p[0], y - p[1]);
+    if (best === null || d < best) best = d;
+  }
+  return best;
 }
 
 function relocate(cv, gray, mag, r, near) {
@@ -97,8 +110,9 @@ function relocate(cv, gray, mag, r, near) {
     const cov = ringCoverage(mag, x, y, cr);
     if (cov < 0.5) continue;
     let sc = cov;
-    if (near && Number.isFinite(near[0])) {
-      const d = Math.hypot(x - near[0], y - near[1]) / r;
+    const dn = nearDist(x, y, near);
+    if (dn !== null) {
+      const d = dn / r;
       if (d > MAX_HAND_DIST) continue;
       sc /= 1 + d;
     }
@@ -138,6 +152,10 @@ export class PlateTracker {
     this.relocateAfter = Math.max(3, Math.floor(0.5 * fps));
     this.xs = new Float64Array(n).fill(NaN); this.ys = new Float64Array(n).fill(NaN); this.rs = new Float64Array(n).fill(NaN);
     this.edge = []; this.edgeHough = []; this.found = 0;
+    this.seg = new Int32Array(n).fill(-1); this.curSeg = -1; // stretch of tracking per frame
+    this.lastI = -1e9; // last frame the plate was found in
+    this.strayedOut = false; // lost because the tracked circle left the hands
+    this.hd = new Float64Array(n).fill(NaN); // distance from the tracked circle to the nearest wrist
   }
 
   // gray: median-blurred Mat; raw: unblurred gray; magFn: () => gradient magnitude
@@ -146,18 +164,28 @@ export class PlateTracker {
   step(i, gray, raw, magFn, hint) {
     const { cv } = this;
     if (this.lost || this.miss >= this.relocateAfter) {
-      const f = relocate(cv, gray, magFn(), this.pr, hint || [this.px, this.py]);
+      // first search: near the seed (a median over the whole clip); within a second of
+      // losing it in a miss: where it was last seen (the far hand can be by another
+      // circle); otherwise near the hands, or where it was last seen
+      const useHint = hint && nearDist(0, 0, hint) !== null;
+      const near = this.curSeg < 0 ? [this.seed[0], this.seed[1]]
+        : (i - this.lastI <= this.fps && !this.strayedOut) || !useHint ? [this.px, this.py] : hint;
+      const f = relocate(cv, gray, magFn(), this.pr, near);
       if (!f) { this.miss++; return; }
-      [this.px, this.py] = f; this.lost = false; this.miss = 0;
+      [this.px, this.py] = f; this.lost = false; this.miss = 0; this.curSeg++;
     }
-    const pr = this.pr, win = pr * (1.6 + 0.5 * Math.min(this.miss, 6));
+    // how far the plate can move in the image in one frame: the bar moves at most ~3 m/s
+    // (13 plate radii per second), and a camera following the lifter adds its own motion,
+    // so allow about twice that
+    const pr = this.pr, win = pr * (Math.max(0.8, 30 / this.fps) + 0.5 * Math.min(this.miss, 6));
+    const sr = this.seed[2], lo = Math.max(0.85 * pr, 0.8 * sr), hi = Math.min(1.15 * pr, 1.2 * sr);
     const x0 = Math.max(0, Math.floor(this.px - win - pr)), y0 = Math.max(0, Math.floor(this.py - win - pr));
     const x1 = Math.min(gray.cols, Math.floor(this.px + win + pr)), y1 = Math.min(gray.rows, Math.floor(this.py + win + pr));
     if (x1 - x0 < 8 || y1 - y0 < 8) { this.miss++; this.lost = true; return; }
     const roi = gray.roi(new cv.Rect(x0, y0, x1 - x0, y1 - y0));
     let best = null;
     for (const p2 of [40, 30, 22]) {
-      const cs = hough(cv, roi, pr * 0.85, pr * 1.15, pr, p2);
+      const cs = hough(cv, roi, lo, hi, pr, p2);
       if (cs.length) {
         cs.sort((a, b) => Math.hypot(a[0] + x0 - this.px, a[1] + y0 - this.py) - Math.hypot(b[0] + x0 - this.px, b[1] + y0 - this.py));
         best = cs[0]; break;
@@ -166,12 +194,14 @@ export class PlateTracker {
     roi.delete();
     if (best) {
       const cx = best[0] + x0, cy = best[1] + y0, cr = best[2];
-      const strayed = hint && Number.isFinite(hint[0]) && Math.hypot(cx - hint[0], cy - hint[1]) > MAX_HAND_DIST * pr;
-      if (strayed) this.lost = true;
+      const dh = nearDist(cx, cy, hint);
+      const strayed = dh !== null && dh > MAX_HAND_DIST * pr;
+      if (strayed) this.lost = this.strayedOut = true;
       else if (Math.hypot(cx - this.px, cy - this.py) <= win) {
-        this.xs[i] = cx; this.ys[i] = cy; this.rs[i] = cr;
-        this.px = cx; this.py = cy;
-        this.pr = Math.min(1.4 * this.seed[2], Math.max(0.7 * this.seed[2], 0.8 * this.pr + 0.2 * cr));
+        this.xs[i] = cx; this.ys[i] = cy; this.rs[i] = cr; this.seg[i] = this.curSeg;
+        if (dh !== null) this.hd[i] = dh;
+        this.px = cx; this.py = cy; this.lastI = i; this.strayedOut = false;
+        this.pr = Math.min(1.2 * sr, Math.max(0.8 * sr, 0.8 * this.pr + 0.2 * cr));
         this.miss = 0; this.found++;
         if (this.edge.length < 15 && this.found % 8 === 1) {
           const e = edgeRadius(cv, raw, cx, cy, cr);
@@ -183,12 +213,61 @@ export class PlateTracker {
     this.miss++;
   }
 
+  // After a full-frame search the tracker may pick up a different circle. Where one stretch
+  // of tracking ends and the next starts further away than the bar could have moved in the
+  // time between, one may be the wrong circle: drop the one that stays clearly further from
+  // the hands (if both stay as close, the camera moved: keep both); without hand positions,
+  // drop the shorter. (Port of bar.drop_inconsistent_segments.)
+  dropInconsistentSegments() {
+    const { xs, ys, rs, seg, fps, hd } = this, r = this.pr;
+    const hand = (id) => {
+      const v = []; for (let i = 0; i < seg.length; i++) if (seg[i] === id && isFinite(hd[i])) v.push(hd[i]);
+      if (!v.length) return NaN;
+      v.sort((a, b) => a - b);
+      const m = v.length >> 1;
+      return (v.length % 2 ? v[m] : (v[m - 1] + v[m]) / 2) / r;
+    };
+    const kept = new Set();
+    for (;;) {
+      const spans = new Map();
+      for (let i = 0; i < seg.length; i++) if (seg[i] >= 0) {
+        const s = spans.get(seg[i]); if (s) { s.last = i; s.n++; } else spans.set(seg[i], { id: seg[i], first: i, last: i, n: 1 });
+      }
+      const list = [...spans.values()].sort((a, b) => a.first - b.first);
+      let changed = false;
+      for (let k = 0; k + 1 < list.length; k++) {
+        const a = list[k], b = list[k + 1];
+        const jump = Math.hypot(xs[b.first] - xs[a.last], ys[b.first] - ys[a.last]);
+        if (jump > r * (0.5 + 4 * (b.first - a.last) / fps) && !kept.has(`${a.id},${b.id}`)) {
+          const ha = hand(a.id), hb = hand(b.id);
+          let drop;
+          if (isFinite(ha) && isFinite(hb)) {
+            if (Math.max(ha, hb) < 0.8 || Math.max(ha, hb) < 1.5 * Math.min(ha, hb)) { kept.add(`${a.id},${b.id}`); continue; }
+            drop = ha > hb ? a.id : b.id;
+          } else drop = a.n < b.n ? a.id : b.id;
+          for (let i = 0; i < seg.length; i++) if (seg[i] === drop) { xs[i] = ys[i] = rs[i] = NaN; seg[i] = -1; }
+          changed = true; break;
+        }
+      }
+      if (!changed) return;
+    }
+  }
+
   // per-frame radius with the Hough bias corrected by the measured outer edge
   result() {
+    this.dropInconsistentSegments();
     let rs = this.rs;
     if (this.edge.length) {
       const ratio = this.edge.reduce((a, b, k) => a + b / this.edgeHough[k], 0) / this.edge.length;
       rs = Float64Array.from(rs, (v) => v * ratio);
+    }
+    // the seed radius is a median over the whole clip: keep the final size close to it
+    // (an edge measured much further out is the rack or another plate)
+    const fin = Array.from(rs).filter(Number.isFinite).sort((a, b) => a - b);
+    if (fin.length) {
+      const med = fin[fin.length >> 1], sr = this.seed[2];
+      const target = Math.min(1.12 * sr, Math.max(0.95 * sr, med));
+      rs = Float64Array.from(rs, (v) => v * target / med);
     }
     return { xs: this.xs, ys: this.ys, rs };
   }
