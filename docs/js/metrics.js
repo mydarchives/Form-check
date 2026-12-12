@@ -8,6 +8,7 @@ export const SIDE = {
   right: { shoulder: 12, elbow: 14, wrist: 16, hip: 24, knee: 26, ankle: 28, heel: 30, foot: 32 },
 };
 const PLATE_DIAMETER_M = 0.45;
+const SMALL_PLATE_RATIO = 0.3; // plate radius / shoulder-hip length; a 45 cm plate is ~0.4-0.5 side-on
 const ASSUMED_TORSO_M = 0.5;
 const NOSE_HEIGHT_FRAC = 0.92;
 
@@ -76,10 +77,22 @@ export function buildScene(pose, bar, fps, standing, heightM, facing, midfootPx)
   if (facing) sc.facing = facing.toLowerCase().startsWith("r") ? 1 : -1;
   if (midfootPx != null) sc.midfoot_x = midfootPx;
 
+  // scale: every full-size plate (45 lb / 20 kg and up, iron or bumper) is 45 cm across,
+  // whatever its weight or thickness. A plate much smaller than the body suggests is a
+  // small plate of unknown size: measure from the body instead
+  let smallPlate = false;
   if (bar && bar.source === "plate" && isFin(bar.radius_px)) {
-    sc.m_per_px = PLATE_DIAMETER_M / 2 / bar.radius_px;
-    sc.scale_source = "plate";
-  } else if (havePose && heightM) {
+    if (havePose) {
+      const s = SIDE[sc.side];
+      const torso = nanMedian(dist(point(pose, s.shoulder), point(pose, s.hip)));
+      smallPlate = torso > 0 && bar.radius_px / torso < SMALL_PLATE_RATIO;
+    }
+    if (!smallPlate) {
+      sc.m_per_px = PLATE_DIAMETER_M / 2 / bar.radius_px;
+      sc.scale_source = "plate";
+    }
+  }
+  if (sc.m_per_px == null && havePose && heightM) {
     const s = SIDE[sc.side];
     const heel = point(pose, s.heel), nose = point(pose, LM.NOSE);
     const span = nanMedian(sel(Float64Array.from(heel.y, (_, i) => heel.y[i] - nose.y[i])));
@@ -91,7 +104,8 @@ export function buildScene(pose, bar, fps, standing, heightM, facing, midfootPx)
     if (torso > 0) {
       sc.m_per_px = ASSUMED_TORSO_M / torso;
       sc.scale_source = "torso (rough)";
-      sc.notes.push("no plate or height given: distances use an assumed 50 cm torso and may be off by 10-20%");
+      sc.notes.push((smallPlate ? "the plate looks smaller than a standard 45 cm plate, so distances use body size instead"
+        : "no plate or height given: distances use body size") + " (an assumed 50 cm torso) and may be off by 10-20%");
     }
   }
   return sc;

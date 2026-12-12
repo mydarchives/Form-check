@@ -80,7 +80,7 @@ Overrides, if auto-detection gets it wrong:
 | Flag | Use when |
 |---|---|
 | `--seed x,y,r` | the wrong circle was picked as the plate |
-| `--plate-cm 35` | the plates aren't 45 cm (e.g. 10 kg / 25 lb) |
+| `--plate-cm 35` | rarely needed: every full-size plate (45 lb / 20 kg, iron or bumper) is 45 cm across, and a plate that looks much smaller than the lifter is detected and distances fall back to body size |
 | `--height-cm 180` | no plate is visible (pull-ups, dips): sets the scale from your height |
 | `--facing left/right`, `--midfoot-px` | the facing direction or mid-foot is wrong |
 | `--reps N` | unracking/walkout gets counted as a rep |

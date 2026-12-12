@@ -35,7 +35,7 @@ $("go").addEventListener("click", async () => {
     await loadVideo(video, file);
     const opts = {
       lift: $("lift").value, reps: num("reps"), weight: num("weight"), unit: $("unit").value,
-      heightCm: BODY_ONLY.has($("lift").value) ? num("height") : null, plateCm: num("plate") || 45,
+      heightCm: BODY_ONLY.has($("lift").value) ? num("height") : null, plateCm: 45,
       fileName: file.name, fps: num("detail") || 30,
     };
     const result = await analyze(video, opts, (text, frac) => {

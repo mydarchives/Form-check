@@ -156,10 +156,6 @@ export async function analyze(video, opts, progress = () => {}) {
       const k = 45 / opts.plateCm;
       bar = makeBar(bar.raw.xs, bar.raw.ys, Float64Array.from(bar.raw.rs, (v) => v * k), fps, "plate");
     }
-    if (bar.source === "plate" && pose) {
-      const ratio = bar.radius_px / torsoLen(pose, side);
-      if (!(ratio > 0.25 && ratio < 0.9)) warnings.push(`plate radius is ${ratio.toFixed(2)}x torso length; if it isn't a 45 cm plate set the plate size, distances scale with it`);
-    }
   }
 
   // 3b. camera motion

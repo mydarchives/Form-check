@@ -8,6 +8,8 @@ import numpy as np
 from . import pose as P
 from .angles import joint_angle, lean_from_vertical
 from .bar import PLATE_DIAMETER_M, BarTrack
+
+SMALL_PLATE_RATIO = 0.3  # plate radius / shoulder-hip length; a 45 cm plate is ~0.4-0.5 side-on
 from .lifts import LiftSpec
 from .reps import Rep
 from .signals import derivative
@@ -65,11 +67,19 @@ def build_scene(pose: P.PoseTrack | None, bar: BarTrack | None, fps: float,
     if midfoot_px is not None:
         sc.midfoot_x = float(midfoot_px)
 
-    # scale
+    # scale: every full-size plate (45 lb / 20 kg and up, iron or bumper) is 45 cm across,
+    # whatever its weight or thickness. A plate much smaller than the body suggests is a
+    # small plate of unknown size: measure from the body instead
+    small_plate = False
     if bar is not None and bar.source == "plate" and np.isfinite(bar.radius_px):
-        sc.m_per_px = (PLATE_DIAMETER_M / 2) / bar.radius_px
-        sc.scale_source = "plate"
-    elif have_pose and height_m:
+        if have_pose:
+            s = P.SIDE[sc.side]
+            torso = _nanmed(np.linalg.norm(pose.point(s["shoulder"]) - pose.point(s["hip"]), axis=1))
+            small_plate = bool(torso > 0 and bar.radius_px / torso < SMALL_PLATE_RATIO)
+        if not small_plate:
+            sc.m_per_px = (PLATE_DIAMETER_M / 2) / bar.radius_px
+            sc.scale_source = "plate"
+    if sc.m_per_px is None and have_pose and height_m:
         s = P.SIDE[sc.side]
         mask = standing if standing is not None and standing.any() else np.ones(len(pose.xy), bool)
         span = _nanmed(pose.point(s["heel"])[mask, 1] - pose.point(P.NOSE)[mask, 1])
@@ -82,8 +92,10 @@ def build_scene(pose: P.PoseTrack | None, bar: BarTrack | None, fps: float,
         if torso > 0:
             sc.m_per_px = ASSUMED_TORSO_M / torso
             sc.scale_source = "torso (rough)"
-            sc.notes.append("no plate or height given: distances use an assumed 50 cm torso and "
-                            "may be off by 10-20%")
+            sc.notes.append(("the plate looks smaller than a standard 45 cm plate, so distances "
+                             "use body size instead" if small_plate else "no plate or height given: "
+                             "distances use body size") + " (an assumed 50 cm torso) and may be "
+                            "off by 10-20%")
     return sc
 
 

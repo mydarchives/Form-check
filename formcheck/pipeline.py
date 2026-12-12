@@ -90,13 +90,6 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         if bar.source == "plate" and plate_cm != 45.0:
             bar.r = bar.r * 45.0 / plate_cm  # so the 45 cm scale constant stays right
             bar.raw[:, 2] *= 45.0 / plate_cm
-        if bar.source == "plate" and pose is not None:
-            torso = np.nanmedian(np.linalg.norm(pose.point(P.SIDE[side]["shoulder"])
-                                                - pose.point(P.SIDE[side]["hip"]), axis=1))
-            ratio = bar.radius_px / torso
-            if not 0.25 < ratio < 0.9:
-                warnings.append(f"plate radius is {ratio:.2f}x torso length; if it isn't a "
-                                "45 cm plate pass --plate-cm, distances scale with it")
 
     # 2b. camera motion (gimbal / handheld): measure everything in a steady frame
     pose_draw = pose  # original-frame landmarks, for drawing
