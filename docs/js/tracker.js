@@ -77,12 +77,27 @@ export function findSeed(cv, samples, hint, rRange, frameMin) {
   if (!cands.length) return null;
   const nFrames = new Set(cands.map((c) => c[0])).size;
   let best = null, bestScore = -1;
+  const noHands = nearDist(0, 0, hint) === null;
   for (const [, x, y, r] of cands) {
     const sim = cands.filter((c) => Math.abs(c[3] - r) < 0.12 * r && Math.abs(c[1] - x) < 1.5 * r);
     const support = new Set(sim.map((c) => c[0])).size / nFrames;
-    const med = (k) => { const v = sim.map((c) => c[k]).sort((a, b) => a - b); return v[v.length >> 1]; };
+    let m = sim;
+    if (noHands) {
+      // no hands to go on: follow one circle, the similar circle nearest this one in each
+      // frame. Pooling them all lets a busy background (a wall of stored plates) look like
+      // one moving plate and blur the real plate's edge score
+      const byF = new Map();
+      for (const c of sim) {
+        const o = byF.get(c[0]);
+        if (!o || Math.hypot(c[1] - x, c[2] - y) < Math.hypot(o[1] - x, o[2] - y)) byF.set(c[0], c);
+      }
+      m = [...byF.values()];
+    }
+    const med = (k) => { const v = m.map((c) => c[k]).sort((a, b) => a - b); return v[v.length >> 1]; };
+    // a real plate has an edge all the way round; texture makes partial arcs
     let score = support * med(4) ** 2;
-    const ys = sim.map((c) => c[2]), my = ys.reduce((a, b) => a + b, 0) / ys.length;
+    // the bar moves; a clock or a plate on a storage rack doesn't
+    const ys = m.map((c) => c[2]), my = ys.reduce((a, b) => a + b, 0) / ys.length;
     const std = Math.sqrt(ys.reduce((a, b) => a + (b - my) ** 2, 0) / ys.length);
     score *= 0.2 + 0.8 * Math.min(1, std / (0.3 * r));
     const d = nearDist(x, y, hint);

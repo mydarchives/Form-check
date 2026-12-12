@@ -79,11 +79,18 @@ def find_seed(info: VideoInfo, n_samples: int = 24, hint_xy=None,
     cands = np.array(cands)
     n_frames_sampled = len(np.unique(cands[:, 0]))
     best, best_score = None, -1.0
+    no_hands = _near_dist(0.0, 0.0, hint_xy) is None
     for _, x, y, r, ring in cands:
         # support: how many sampled frames have a circle of similar radius within one
         # radius horizontally (the bar moves mostly vertically)
         sim = cands[(np.abs(cands[:, 3] - r) < 0.12 * r) & (np.abs(cands[:, 1] - x) < 1.5 * r)]
         support = len(np.unique(sim[:, 0])) / n_frames_sampled
+        if no_hands:
+            # no hands to go on: follow one circle, the similar circle nearest this one in
+            # each frame. Pooling them all lets a busy background (a wall of stored plates)
+            # look like one moving plate and blur the real plate's edge score
+            sim = np.array([fs[np.argmin(np.hypot(fs[:, 1] - x, fs[:, 2] - y))]
+                            for fs in (sim[sim[:, 0] == f] for f in np.unique(sim[:, 0]))])
         # a real plate has an edge all the way round; texture makes partial arcs
         score = support * np.median(sim[:, 4]) ** 2
         # the bar moves; a clock or a plate on a storage rack doesn't
