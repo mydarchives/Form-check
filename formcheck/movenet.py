@@ -3,7 +3,7 @@
 MediaPipe finds a person from the head and face first, so with the head behind the plate
 (a back squat filmed at shoulder height) it finds nobody, even with the hips and knees in
 plain view. MoveNet Thunder (Google, Apache 2.0) finds the body as a whole. It looks at a
-square crop around the lifter, placed from the plate's position, about 10 times a second;
+square crop around the lifter, placed from the plate's position, about 5 times a second;
 the gaps are filled in when the landmarks are smoothed.
 
 Model: docs/models/movenet_thunder.onnx, MoveNet SinglePose Thunder v4 converted to ONNX
@@ -25,7 +25,7 @@ SIZE = 256
 TO_MP = (0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28)
 MIN_SCORE = 0.1   # MoveNet's own scores run low: 0.1 is its documented "maybe there"
 FULL_SCORE = 0.2  # a score this high counts as fully visible (visibility 1)
-RATE_HZ = 10
+RATE_HZ = 5
 # where the lifter is relative to the plate, in plate radii: crop centre below the plate's
 # centre, and the crop's side. Bar on the back: the body hangs below the plate.
 CROP = {"squat": (2.0, 6.5)}

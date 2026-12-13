@@ -3,13 +3,13 @@
 // MediaPipe finds a person from the head and face first, so with the head behind the plate
 // it finds nobody, even with the hips and knees in plain view. MoveNet Thunder (Google,
 // Apache 2.0) finds the body as a whole. It looks at a square crop around the lifter,
-// placed from the plate's position, about 10 times a second; the gaps are filled in when
+// placed from the plate's position, about 5 times a second; the gaps are filled in when
 // the landmarks are smoothed. It runs on OpenCV's dnn module, like the desktop version,
 // and is only downloaded (12.6 MB) when a video needs it.
 
 const MODEL = new URL("../models/movenet_thunder.onnx", import.meta.url).href;
 export const SIZE = 256;
-export const RATE_HZ = 10;
+export const RATE_HZ = 5;
 const TO_MP = [0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26, 27, 28];
 const MIN_SCORE = 0.1;  // MoveNet's own scores run low: 0.1 is its documented "maybe there"
 const FULL_SCORE = 0.2; // a score this high counts as fully visible (visibility 1)

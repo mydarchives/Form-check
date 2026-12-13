@@ -70,12 +70,23 @@ export function ringCoverage(mag, x, y, r, n = 64) {
 // edge, and moves. samples: [{gray (blurred Mat), mag}] from evenly spaced frames.
 // async: the circle search can take a while on a phone, so it yields between frames
 // (keeps the page responsive) and reports progress (0..1) through onStep
+// with no hint of the plate's size, the whole-frame circle search runs on frames scaled
+// down to this short side: about 10x faster, and the tracker refines the plate afterwards
+const SEED_SIDE = 360;
+
 export async function findSeed(cv, samples, hint, rRange, frameMin, onStep = () => {}) {
   const [rmin, rmax] = rRange || [0.05 * frameMin, 0.32 * frameMin];
+  const sc = rRange ? 1 : Math.min(1, SEED_SIDE / frameMin);
   const cands = [];
   for (let f = 0; f < samples.length; f++) {
     const s = samples[f];
-    for (const [x, y, r] of hough(cv, s.gray, rmin, rmax, rmin * 2, 30)) cands.push([f, x, y, r, ringCoverage(s.mag, x, y, r)]);
+    let gs = s.gray;
+    if (sc < 1) { gs = new cv.Mat(); cv.resize(s.gray, gs, new cv.Size(0, 0), sc, sc, cv.INTER_AREA); }
+    for (let [x, y, r] of hough(cv, gs, rmin * sc, rmax * sc, rmin * 2 * sc, 30)) {
+      x /= sc; y /= sc; r /= sc;
+      cands.push([f, x, y, r, ringCoverage(s.mag, x, y, r)]);
+    }
+    if (gs !== s.gray) gs.delete();
     onStep((f + 1) / samples.length);
     await new Promise((res) => setTimeout(res, 0));
   }

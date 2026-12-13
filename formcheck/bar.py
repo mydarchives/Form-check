@@ -57,6 +57,11 @@ def _hough(gray, rmin, rmax, min_dist, param2=40):
     return [] if c is None else c[0]
 
 
+# with no hint of the plate's size, the whole-frame circle search runs on frames scaled
+# down to this short side: about 10x faster, and the tracker refines the plate afterwards
+SEED_SIDE = 360
+
+
 def find_seed(info: VideoInfo, n_samples: int = 24, hint_xy=None,
               r_range: tuple[float, float] | None = None) -> tuple[float, float, float] | None:
     """Find the plate automatically: the largest circle that keeps showing up at a
@@ -65,6 +70,7 @@ def find_seed(info: VideoInfo, n_samples: int = 24, hint_xy=None,
     r_range (px) limits plausible radii, e.g. from the lifter's torso length."""
     h = min(info.width, info.height)
     rmin, rmax = r_range if r_range else (0.05 * h, 0.32 * h)
+    sc = 1.0 if r_range else min(1.0, SEED_SIDE / h)
     step = max(1, info.n_frames // n_samples)
     cands = []  # (frame, x, y, r, ring)
     for i, frame in frames(info.path):
@@ -72,7 +78,9 @@ def find_seed(info: VideoInfo, n_samples: int = 24, hint_xy=None,
             continue
         g = _gray(frame)
         mag = _grad_mag(g)
-        for x, y, r in _hough(g, rmin, rmax, min_dist=rmin * 2, param2=30):
+        gs = g if sc == 1.0 else cv2.resize(g, None, fx=sc, fy=sc, interpolation=cv2.INTER_AREA)
+        for x, y, r in _hough(gs, rmin * sc, rmax * sc, min_dist=rmin * 2 * sc, param2=30):
+            x, y, r = x / sc, y / sc, r / sc
             cands.append((i, x, y, r, ring_coverage(mag, x, y, r)))
     if not cands:
         return None

@@ -163,7 +163,7 @@ so back rounding isn't measured.
   person from the head and face first, so it finds nobody, even with the hips and knees in view.
   When the body is found in under half the frames, a backup tracker takes over for squats:
   MoveNet Thunder (Google, Apache 2.0, `docs/models/movenet_thunder.onnx`, converted by
-  `tools/convert_movenet.py`), run about 10 times a second on a crop placed below the plate. Its
+  `tools/convert_movenet.py`), run about 5 times a second on a crop placed below the plate. Its
   hip point is less precise (on a test clip, within about 15% of thigh length of where it looked
   by eye at the bottom of the squat), which the report notes.
   On the web it is downloaded (12.6 MB) only when a video needs it. Heels and toes aren't
