@@ -64,9 +64,12 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         # both wrists: from an angled camera the near plate can be by either hand
         wrists = (np.stack([pose.point(P.L_WRIST), pose.point(P.R_WRIST)], axis=1)
                   if pose else None)
-        hint = np.nanmedian(wrists, axis=0) if wrists is not None else None
+        # body found in under half the frames (e.g. the plate hides the head): its hands
+        # and size guesses are unreliable, so let the plate stand on its own
+        body_ok = pose is not None and pose.detection_rate >= 0.5
+        hint = np.nanmedian(wrists, axis=0) if body_ok else None
         r_range = None
-        if pose is not None:
+        if body_ok:
             # a 45 cm plate's radius is roughly 0.3-0.65x the shoulder-hip length
             torso = np.nanmedian(np.linalg.norm(pose.point(P.SIDE[side]["shoulder"])
                                                 - pose.point(P.SIDE[side]["hip"]), axis=1))
@@ -76,7 +79,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         s = seed or B.find_seed(info, hint_xy=hint, r_range=r_range)
         if s is not None:
             _log(f"  plate at ({s[0]:.0f}, {s[1]:.0f}) r={s[2]:.0f}px; tracking...", verbose)
-            bar = B.track_plate(info, s, hint=wrists)
+            bar = B.track_plate(info, s, hint=wrists if body_ok else None)
             _log(f"  plate detected in {bar.hit_rate:.0%} of frames", verbose)
             if bar.hit_rate < 0.5 and wrist is not None:
                 warnings.append(f"plate only tracked in {bar.hit_rate:.0%} of frames: "

@@ -71,12 +71,15 @@ export async function analyze(video, opts, progress = () => {}) {
       samples.push({ gray: b, mag: gradMag(cv, b) });
       g.delete();
     }
-    progress(null, 0.05 * (k + 1) / nS);
+    progress(null, 0.03 * (k + 1) / nS);
   }
   let seed = null;
+  const bodyOk = sPose.length >= 0.5 * nS; // else hands are unreliable for finding the plate
   if (lift.signal === "bar") {
     let hint = null, rRange = null;
-    if (sPose.length) {
+    // body found in under half the frames (e.g. the plate hides the head): its hands and
+    // size guesses are unreliable, so let the plate stand on its own
+    if (bodyOk) {
       const sp = { n: sPose.length, xy: new Float64Array(sPose.length * 66), vis: new Float64Array(sPose.length * 33) };
       sPose.forEach((p, k) => { sp.xy.set(p.xy, k * 66); sp.vis.set(p.vis, k * 33); });
       // both wrists: from an angled camera the near plate can be by either hand
@@ -88,7 +91,8 @@ export async function analyze(video, opts, progress = () => {}) {
       // so allow more here
       if (isFin(t)) rRange = [0.25 * t, 1.05 * t];
     }
-    seed = opts.seed || findSeed(cv, samples, hint, rRange, Math.min(w, h));
+    seed = opts.seed || await findSeed(cv, samples, hint, rRange, Math.min(w, h),
+      (f) => progress(null, 0.03 + 0.02 * f));
     samples.forEach((s) => s.gray.delete());
   }
 
@@ -113,7 +117,7 @@ export async function analyze(video, opts, progress = () => {}) {
       // noisy (hands behind the head), so use the median of the last second of each
       wristHist.push([15, 16].map((j) => [p.xy[2 * j], p.xy[2 * j + 1]]));
       if (wristHist.length > fps) wristHist.shift();
-      hint = [0, 1].map((k) => [nanMedian(wristHist.map((q) => q[k][0])), nanMedian(wristHist.map((q) => q[k][1]))]);
+      if (bodyOk) hint = [0, 1].map((k) => [nanMedian(wristHist.map((q) => q[k][0])), nanMedian(wristHist.map((q) => q[k][1]))]);
     }
     const g = makeGray(cv, img);
     let b = null;

@@ -68,12 +68,17 @@ export function ringCoverage(mag, x, y, r, n = 64) {
 
 // The plate: the circle that keeps showing up at the same size, has a full ring
 // edge, and moves. samples: [{gray (blurred Mat), mag}] from evenly spaced frames.
-export function findSeed(cv, samples, hint, rRange, frameMin) {
+// async: the circle search can take a while on a phone, so it yields between frames
+// (keeps the page responsive) and reports progress (0..1) through onStep
+export async function findSeed(cv, samples, hint, rRange, frameMin, onStep = () => {}) {
   const [rmin, rmax] = rRange || [0.05 * frameMin, 0.32 * frameMin];
   const cands = [];
-  samples.forEach((s, f) => {
+  for (let f = 0; f < samples.length; f++) {
+    const s = samples[f];
     for (const [x, y, r] of hough(cv, s.gray, rmin, rmax, rmin * 2, 30)) cands.push([f, x, y, r, ringCoverage(s.mag, x, y, r)]);
-  });
+    onStep((f + 1) / samples.length);
+    await new Promise((res) => setTimeout(res, 0));
+  }
   if (!cands.length) return null;
   const nFrames = new Set(cands.map((c) => c[0])).size;
   let best = null, bestScore = -1;
