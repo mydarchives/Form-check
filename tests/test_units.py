@@ -155,10 +155,12 @@ def test_dip_shoulder_checks():
     m = _support_metrics({"ear": ear, "shoulder": sh, "elbow": el}, 0, 15, 29, 3)
     assert abs(m["shrug_ratio"] - 40 / 60) < 1e-6
     assert m["shoulder_below_elbow_turn"] > 0.1
-    r = score_rep(get_lift("dip"), {"elbow_turn_deg": 90, "elbow_end_deg": 170, "ecc_time_s": 1.2,
-                                     "knee_range_deg": 10, **m})
-    statuses = {c["key"]: c["status"] for c in r["checks"]}
-    assert statuses["shrug"] == "borderline" and statuses["tempo"] == "on target"
+    # streetlifting depth: shoulder at or below the elbow passes; well above it fails
+    dip = get_lift("dip")
+    r = score_rep(dip, {"elbow_end_deg": 170, "knee_range_deg": 10, **m})
+    assert {c["key"]: c["status"] for c in r["checks"]}["depth"] == "on target"
+    r = score_rep(dip, {"elbow_end_deg": 170, "knee_range_deg": 10, "shoulder_below_elbow_turn": -0.3})
+    assert {c["key"]: c["status"] for c in r["checks"]}["depth"] == "fix" and r["score"] < 60
 
 
 def test_movenet_helpers():
