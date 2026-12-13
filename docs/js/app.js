@@ -24,6 +24,26 @@ $("file").addEventListener("change", (e) => {
 
 function showError(msg) { $("error").hidden = false; $("error").textContent = msg; }
 
+// Safari's Private tabs (and "Advanced Fingerprinting Protection") add noise to pixels read
+// back from a canvas, which breaks plate and body tracking or stalls it. Detect it by
+// reading back a solid fill.
+function canvasReadbackIsNoisy() {
+  try {
+    const c = document.createElement("canvas"); c.width = c.height = 16;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.fillStyle = "rgb(10,200,90)"; ctx.fillRect(0, 0, 16, 16);
+    const d = ctx.getImageData(0, 0, 16, 16).data;
+    for (let i = 0; i < d.length; i += 4) if (d[i] !== 10 || d[i + 1] !== 200 || d[i + 2] !== 90) return true;
+    return false;
+  } catch { return true; }
+}
+const PRIVACY_HELP = "Safari's privacy protection (on in Private tabs) blocks the video processing this " +
+  "page needs. Open the page in a normal (non-Private) tab, or tap “Reduce Protections” in the banner " +
+  "at the top, then try again. Your video still never leaves this device.";
+let runId = 0;
+const STALL_S = 90; // no progress for this long once frames are being read: stuck
+const LOAD_STALL_S = 150; // before that: downloading the tracking models can be slow on mobile data
+
 $("go").addEventListener("click", async () => {
   if (!file) return;
   $("error").hidden = true; $("go").disabled = true; $("progress").hidden = false;
@@ -31,23 +51,46 @@ $("go").addEventListener("click", async () => {
   if (overlay) overlay.stop();
   const video = $("video");
   const num = (id) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : null; };
+  if (canvasReadbackIsNoisy()) {
+    showError(PRIVACY_HELP);
+    $("go").disabled = !file; $("progress").hidden = true;
+    return;
+  }
+  const run = ++runId; // a stuck run may wake up later: let it no longer touch the page
+  let lastTick = Date.now(), timer = null, reading = false;
+  const onVis = () => { if (!document.hidden) lastTick = Date.now(); }; // a hidden page pauses work
+  document.addEventListener("visibilitychange", onVis);
+  const stalled = new Promise((_, reject) => {
+    timer = setInterval(() => {
+      const limit = reading ? STALL_S : LOAD_STALL_S;
+      if (!document.hidden && Date.now() - lastTick > limit * 1000) {
+        reject(new Error(`The analysis has been stuck for over ${limit} s. If this is a Private tab: ` +
+          PRIVACY_HELP + " Otherwise reload the page and try again, with other tabs and apps closed."));
+      }
+    }, 2000);
+  });
   try {
-    await loadVideo(video, file);
+    await Promise.race([loadVideo(video, file), stalled]);
     const opts = {
       lift: $("lift").value, reps: num("reps"), weight: num("weight"), unit: $("unit").value,
       heightCm: BODY_ONLY.has($("lift").value) ? num("height") : null, plateCm: 45,
       fileName: file.name, fps: num("detail") || 30,
     };
-    const result = await analyze(video, opts, (text, frac) => {
+    lastTick = Date.now();
+    const result = await Promise.race([analyze(video, opts, (text, frac) => {
+      if (run !== runId) return;
+      lastTick = Date.now();
+      if (frac) reading = true;
       if (text) $("ptext").textContent = text;
       if (frac != null) $("pbar").style.width = `${Math.round(frac * 100)}%`;
-    });
+    }), stalled]);
     window.__lastResult = result; // for automated tests
     showResult(result);
   } catch (e) {
     console.error(e);
     showError(e.message || String(e));
   } finally {
+    clearInterval(timer); document.removeEventListener("visibilitychange", onVis);
     $("go").disabled = !file; $("progress").hidden = true;
   }
 });
