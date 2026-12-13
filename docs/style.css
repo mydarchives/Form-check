@@ -26,6 +26,10 @@ button.ghost { background: transparent; color: var(--text); border: 1px solid va
 .bar { height: 8px; background: #0e141b; border-radius: 6px; overflow: hidden; }
 #pbar { height: 100%; width: 0; background: var(--accent); transition: width 0.2s; }
 #ptext { color: var(--muted); font-size: 14px; margin-top: 6px; }
+.confirm { margin-top: 14px; }
+.confirm p { margin: 0 0 8px; }
+.confirm canvas { display: block; max-width: 100%; max-height: 60vh; margin: 0 auto; border-radius: 10px; cursor: crosshair; touch-action: manipulation; }
+.confirm .ghost { width: 100%; margin-top: 8px; }
 .error { margin-top: 12px; padding: 12px; border-radius: 10px; background: #3b1218; color: #fecaca; }
 .player { position: relative; background: #000; border-radius: 14px; overflow: hidden; }
 .player video { display: block; width: 100%; max-height: 75vh; object-fit: contain; }

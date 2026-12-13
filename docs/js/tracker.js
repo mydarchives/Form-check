@@ -123,6 +123,24 @@ export async function findSeed(cv, samples, hint, rRange, frameMin, onStep = () 
   return bestScore < 0.05 ? null : best;
 }
 
+// The plate the user pointed at: of the circles around (tx, ty) in this frame (gray:
+// median-blurred Mat, mag: its gradient magnitude), the one with the most complete edge,
+// nearer centres preferred. null if no circle is there (formcheck/bar.py tap_seed).
+export function tapSeed(cv, gray, mag, tx, ty) {
+  const h = Math.min(gray.rows, gray.cols);
+  for (const p2 of [30, 22]) {
+    let best = null, bestS = 0;
+    for (const [x, y, r] of hough(cv, gray, 0.04 * h, 0.35 * h, 0.04 * h, p2)) {
+      const d = Math.hypot(x - tx, y - ty);
+      if (d > 0.6 * r) continue;
+      const s = ringCoverage(mag, x, y, r) / (1 + d / r);
+      if (s > bestS) { bestS = s; best = [x, y, r]; }
+    }
+    if (best) return best;
+  }
+  return null;
+}
+
 // distance from (x, y) to the nearest of several points ([[x, y], ...], e.g. both wrists)
 function nearDist(x, y, pts) {
   if (!pts) return null;
@@ -135,7 +153,7 @@ function nearDist(x, y, pts) {
   return best;
 }
 
-function relocate(cv, gray, mag, r, near) {
+export function relocate(cv, gray, mag, r, near) {
   let best = null, bestS = 0;
   for (const [x, y, cr] of hough(cv, gray, 0.85 * r, 1.15 * r, r, 25)) {
     const cov = ringCoverage(mag, x, y, cr);

@@ -107,6 +107,24 @@ def test_horizontal_checks_count_less_from_a_bad_angle():
     side_on = score_rep(lift, m, horizontal_factor=1.0)["score"]
     angled = score_rep(lift, m, horizontal_factor=0.5)["score"]
     assert angled > side_on
+    # not side-on at all: forward/back checks aren't measured
+    r = score_rep(lift, m, horizontal_factor=0.0)
+    assert r["score"] == 100
+    assert "Bar path stays vertical" in r["missing"]
+    assert all(c["status"] == "n/a" for c in r["checks"] if c["key"] in ("midfoot", "bar_path"))
+
+
+def test_tap_seed_finds_the_plate_pointed_at():
+    import cv2
+    from formcheck.bar import tap_seed
+    img = np.full((720, 480, 3), 200, np.uint8)
+    cv2.circle(img, (300, 500), 80, (30, 30, 30), -1)  # plate
+    cv2.circle(img, (120, 200), 60, (60, 60, 60), -1)  # something else round
+    c = tap_seed(img, 310, 490)
+    assert c is not None and abs(c[0] - 300) < 8 and abs(c[1] - 500) < 8 and abs(c[2] - 80) < 10
+    c = tap_seed(img, 125, 195)
+    assert c is not None and abs(c[0] - 120) < 8
+    assert tap_seed(img, 450, 60) is None  # nothing there
 
 
 def test_all_lifts_resolve():

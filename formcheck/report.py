@@ -81,7 +81,7 @@ def markdown(r: dict) -> str:
           f"person found in {tr['pose_detection_rate']:.0%} of frames; "
           f"angles from the {sc['side'] or '–'} side, lifter facing {sc['facing']}. "
           "2-D angles from one camera, typically within about ±5° on a clean side view.",
-          f"- Bar: {tr['bar_source']}" + (f", detected in {tr['bar_hit_rate']:.0%} of frames"
+          f"- Bar: {tr['bar_source']}" + (" (picked by you)" if tr.get("plate_picked") else "") + (f", detected in {tr['bar_hit_rate']:.0%} of frames"
                                           if tr.get('bar_hit_rate') is not None else "")
           + ("; camera motion cancelled against the background" if tr.get("camera_compensated") else "")
           + ".",
@@ -95,7 +95,9 @@ def markdown(r: dict) -> str:
           "line), weighted by importance; the rep score averages the checks that were measured, and "
           "the confidence (high from 80% of the check weight, medium from 50%, else low) says how much "
           "of the score could be checked"
-          + (f"; forward/back checks count x{s['horizontal_weight']:g} for this camera"
+          + ("; forward/back checks (bar vs mid-foot, bar drift) are not scored: the camera "
+             "isn't side-on" if s.get("horizontal_weight", 1) == 0 else
+             f"; forward/back checks count x{s['horizontal_weight']:g} for this camera"
              if s.get("horizontal_weight", 1) != 1 else "") + ".",
           "- Where the standards come from: depth and lockout follow powerlifting competition rules "
           "(IPF); bar speed and slow-down follow velocity-based training research (González-Badillo "

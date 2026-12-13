@@ -47,12 +47,19 @@
     <details class="tips"><summary>Filming tips</summary>
       <ul>
         <li>Film from the side, at about hip height, a few steps back: the whole body and the plate in view.</li>
+        <li>Straight side-on, so the near plate looks like a full circle: from a front or back angle, bar over mid-foot and bar path can't be scored.</li>
         <li>Keep the near plate from covering your hips and knees at the bottom.</li>
         <li>A tripod is best; a moving phone or gimbal is OK (camera motion is cancelled).</li>
       </ul>
     </details>
     <button id="go" disabled>Analyze</button>
     <div id="progress" hidden><div class="bar"><div id="pbar"></div></div><div id="ptext"></div></div>
+    <div id="confirm" class="confirm" hidden>
+      <p id="confirmText"></p>
+      <canvas id="confirmCanvas"></canvas>
+      <button id="confirmYes">Yes, that's the plate</button>
+      <button id="confirmSkip" class="ghost">No plate in view: follow my hands</button>
+    </div>
     <div id="error" class="error" hidden></div>
   </section>
 

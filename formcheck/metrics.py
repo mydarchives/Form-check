@@ -61,7 +61,8 @@ def build_scene(pose: P.PoseTrack | None, bar: BarTrack | None, fps: float,
         sc.camera_ok = "good" if ratio < 0.30 else "borderline" if ratio < 0.50 else "not side-on"
         if sc.camera_ok != "good":
             sc.notes.append(f"camera is {sc.camera_ok} (L/R separation {ratio:.2f} of torso); "
-                            "horizontal numbers (bar vs mid-foot, drift) are less reliable")
+                            "forward/back numbers (bar vs mid-foot, drift) aren't scored. Film from straight "
+                            "side-on, level with the bar")
     if facing is not None:
         sc.facing = 1 if facing.lower().startswith("r") else -1
     if midfoot_px is not None:
@@ -147,7 +148,8 @@ def build_series(lift: LiftSpec, bar: BarTrack | None, pose: P.PoseTrack | None,
             r = np.where(np.isfinite(bar.r), bar.r, bar.radius_px)
             for j in ("hip", "knee"):
                 d = np.hypot(points[j][:, 0] - bar.x, points[j][:, 1] - bar.y)
-                legs_hidden |= d < 1.05 * r
+                # well inside the plate's outline (a joint on its rim is still seen)
+                legs_hidden |= d < 0.8 * r
     return Series(y=y, x=x, vy=vy, angles=angles, points=points, legs_hidden=legs_hidden)
 
 

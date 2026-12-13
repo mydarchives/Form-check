@@ -17,6 +17,8 @@ const { chromium } = require('playwright');
   if (detail) await page.selectOption('#detail', detail);
   const t0 = Date.now();
   await page.click('#go');
+  // accept the plate check on the first frame
+  await page.evaluate(() => setInterval(() => { if (!document.getElementById('confirm').hidden) document.getElementById('confirmYes').click(); }, 500));
   let last = '';
   const timer = setInterval(async () => { try { const t = await page.textContent('#ptext'); if (t !== last) { last = t; } } catch {} }, 2000);
   try {

@@ -19,7 +19,8 @@ def main(argv=None) -> int:
     p.add_argument("--plate-cm", type=float, default=45.0, help="plate diameter (default 45)")
     p.add_argument("--facing", choices=["left", "right"], help="override auto-detected facing")
     p.add_argument("--midfoot-px", type=float, help="override auto-detected mid-foot x (px)")
-    p.add_argument("--seed", help="plate x,y,r in px if auto-detect picks the wrong circle")
+    p.add_argument("--seed", help="if auto-detect picks the wrong circle: the plate's centre x,y in px in the "
+                   "first frame (its size is then found), or x,y,r")
     p.add_argument("--out", help="output folder (default: <video>_formcheck)")
     p.add_argument("--history", help="CSV of past sessions to compare with and append to")
     p.add_argument("--date", help="session date for the history row (default today)")

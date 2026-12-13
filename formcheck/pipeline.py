@@ -15,7 +15,7 @@ from .lifts import get_lift
 from .metrics import build_scene, build_series, rep_metrics, set_metrics
 from .reps import HANGING, on_bar_mask, segment
 from .scoring import main_fix, score_rep, confidence
-from .video import probe
+from .video import probe, read_frame
 
 MIN_ROM_M = 0.08
 MAX_BAR_SPEED = 2.5  # m/s; faster than any barbell rep
@@ -28,7 +28,7 @@ def _log(msg, verbose):
 
 def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb",
             reps: int | None = None, height_cm: float | None = None, facing: str | None = None,
-            midfoot_px: float | None = None, seed: tuple[float, float, float] | None = None,
+            midfoot_px: float | None = None, seed: tuple[float, ...] | None = None,
             plate_cm: float = 45.0, out_dir: str | None = None, use_pose: bool = True,
             stabilize: bool = True,
             render: bool = True, history_csv: str | None = None, session_date: str | None = None,
@@ -60,6 +60,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
 
     # 2. bar tracking
     bar = None
+    trusted = False  # plate given by the user
     if spec.signal == "bar":
         side = pose.visible_side() if pose else None
         wrist = pose.point(P.SIDE[side]["wrist"]) if pose else None
@@ -78,10 +79,20 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             if np.isfinite(torso):
                 r_range = (0.25 * torso, 0.75 * torso)
         _log("finding the plate...", verbose)
-        s = seed or B.find_seed(info, hint_xy=hint, r_range=r_range)
+        if seed is not None and len(seed) == 2:
+            # the user pointed at the plate in the first frame
+            s = B.tap_seed(read_frame(info.path, 0), *seed)
+            if s is None:
+                warnings.append("no plate found where you pointed: searching automatically")
+        else:
+            s = seed
+        # given by the user: trust it, and follow it without the hands (from an angled
+        # camera the near plate can be far from them, and when the bar rests on the floor)
+        trusted = s is not None
+        s = s or B.find_seed(info, hint_xy=hint, r_range=r_range)
         if s is not None:
             _log(f"  plate at ({s[0]:.0f}, {s[1]:.0f}) r={s[2]:.0f}px; tracking...", verbose)
-            bar = B.track_plate(info, s, hint=wrists if body_ok else None)
+            bar = B.track_plate(info, s, hint=wrists if body_ok and not trusted else None)
             _log(f"  plate detected in {bar.hit_rate:.0%} of frames", verbose)
             if bar.hit_rate < 0.5 and wrist is not None:
                 warnings.append(f"plate only tracked in {bar.hit_rate:.0%} of frames: "
@@ -185,14 +196,17 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
     set_m = set_metrics(rep_rows, scene.m_per_px)
     hid = [str(i + 1) for i, r in enumerate(rep_rows) if r.get("legs_hidden_at_turn")]
     if hid:
-        warnings.append(f"hips/knees hidden (behind the plate or out of view) at the bottom of "
+        where = "bottom" if spec.rest == "top" else "top"
+        warnings.append(f"hips/knees hidden (behind the plate or out of view) at the {where} of "
                         f"rep{'s' if len(hid) > 1 else ''} {', '.join(hid)}: depth and leg angles "
                         "there are not measured. Film from slightly further back or lower, or "
                         "from the side where the plate doesn't cover the legs.")
-    # horizontal checks are less trustworthy from an angled or moving camera
+    # horizontal checks are less trustworthy from a moving camera, and from an angled one
+    # they mostly measure the angle (the near plate sits off to the side of the body):
+    # not measured
     h_factor = 1.0
     if scene.camera_ok in ("borderline", "not side-on"):
-        h_factor = 0.5
+        h_factor = 0.0
     elif cam is not None:
         h_factor = 0.75
     for r in rep_rows:
@@ -213,6 +227,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             "bar_hit_rate": bar.hit_rate if bar else None,
             "plate_radius_px": bar.radius_px if bar else None,
             "camera_compensated": cam is not None,
+            "plate_picked": trusted and bar is not None and bar.source == "plate",
         },
         "scene": {"side": scene.side, "facing": "right" if scene.facing > 0 else "left",
                   "midfoot_x_px": scene.midfoot_x, "m_per_px": scene.m_per_px,

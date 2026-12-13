@@ -16,6 +16,8 @@ const fs = require('fs');
   if (reps) await page.fill('#reps', reps);
   if (detail) await page.selectOption('#detail', detail);
   await page.click('#go');
+  // accept the plate check on the first frame
+  await page.evaluate(() => setInterval(() => { if (!document.getElementById('confirm').hidden) document.getElementById('confirmYes').click(); }, 500));
   await page.waitForFunction(() => window.__lastResult || !document.getElementById('error').hidden, null, { timeout: 15 * 60 * 1000, polling: 1000 });
   const err = await page.$eval('#error', e => e.hidden ? null : e.textContent);
   if (err) { console.log('ERROR:', err, logs.join('\n')); process.exit(1); }

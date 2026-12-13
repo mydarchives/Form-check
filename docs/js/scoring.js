@@ -30,8 +30,8 @@ export function points(check, value) {
 export function scoreRep(lift, metrics, hFactor = 1) {
   let got = 0, possible = 0, measuredW = 0, totalW = 0;
   const checks = lift.checks.map((c) => {
-    const value = metrics[c.metric], p = points(c, value);
     const w = c.weight * (c.horizontal ? hFactor : 1);
+    const value = w ? metrics[c.metric] : NaN, p = w ? points(c, value) : null; // w 0: not measurable from this camera
     totalW += c.weight;
     if (p !== null) { got += w * p; possible += w; measuredW += c.weight; }
     return { key: c.key, label: c.label, value: isFin(value) ? value : null, unit: c.unit,

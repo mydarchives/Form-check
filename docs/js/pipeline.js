@@ -5,7 +5,7 @@ import { createPose, detect } from "./pose.js";
 import { HANGING, onBarMask, segment } from "./reps.js";
 import { mainFix, scoreRep, confidence } from "./scoring.js";
 import { fillGaps, isFin, medianFilterFinite, nanMedian, smooth } from "./signals.js";
-import { blurred, CameraTracker, findSeed, gradMag, makeGray, PlateTracker } from "./tracker.js";
+import { blurred, CameraTracker, findSeed, gradMag, makeGray, PlateTracker, relocate, tapSeed } from "./tracker.js";
 import { FrameGrabber } from "./video.js";
 import { supports as mnSupports, loadMoveNet, runMoveNet, fillBetweenChecks, RATE_HZ } from "./movenet.js";
 
@@ -61,10 +61,12 @@ export async function analyze(video, opts, progress = () => {}) {
   // 1. quick look at 24 frames: where is the lifter, which circle is the plate
   progress("Finding the lifter and the plate…", 0);
   const samples = [], sPose = [];
+  let firstImg = null;
   const nS = Math.min(24, n);
   for (let k = 0; k < nS; k++) {
     const i = Math.floor((k * (n - 1)) / Math.max(1, nS - 1));
     const img = await grab.grab(i, fps);
+    if (k === 0) firstImg = img;
     const p = detect(landmarker, grab.canvas, w, h, (ts += 1000));
     if (p) sPose.push(p);
     if (lift.signal === "bar") {
@@ -74,7 +76,7 @@ export async function analyze(video, opts, progress = () => {}) {
     }
     progress(`Finding the lifter and the plate… (frame ${k + 1} of ${nS})`, 0.03 * (k + 1) / nS);
   }
-  let seed = null;
+  let seed = null, trusted = !!opts.seed; // a plate given by the user is trusted
   const bodyOk = sPose.length >= 0.5 * nS; // else hands are unreliable for finding the plate
   if (lift.signal === "bar") {
     let hint = null, rRange = null;
@@ -94,6 +96,18 @@ export async function analyze(video, opts, progress = () => {}) {
     }
     seed = opts.seed || await findSeed(cv, samples, hint, rRange, Math.min(w, h),
       (f) => progress(`Searching for the plate… ${Math.round(100 * f)}%${hint ? "" : " (no hands visible, so this takes longer)"}`, 0.03 + 0.02 * f));
+    // let the user check the plate on the first frame (where tracking starts), and point
+    // at the right one if it's wrong: in a busy gym, circle finding alone can pick the
+    // wrong circle
+    if (opts.confirmPlate && samples.length && !opts.seed) {
+      const s0 = samples[0];
+      const shown = seed ? relocate(cv, s0.gray, s0.mag, seed[2], [seed[0], seed[1]]) || seed : null;
+      progress("Is this the plate?", null);
+      const ans = await opts.confirmPlate({ image: firstImg, circle: shown,
+        pick: (x, y) => tapSeed(cv, s0.gray, s0.mag, x, y) });
+      if (ans && ans.picked && ans.circle) { seed = ans.circle; trusted = true; }
+      else if (ans && ans.skip) seed = null;
+    }
     samples.forEach((s) => s.gray.delete());
   }
 
@@ -129,7 +143,9 @@ export async function analyze(video, opts, progress = () => {}) {
       // noisy (hands behind the head), so use the median of the last second of each
       wristHist.push([15, 16].map((j) => [p.xy[2 * j], p.xy[2 * j + 1]]));
       if (wristHist.length > fps) wristHist.shift();
-      if (bodyOk) hint = [0, 1].map((k) => [nanMedian(wristHist.map((q) => q[k][0])), nanMedian(wristHist.map((q) => q[k][1]))]);
+      // a plate the user picked is followed on its own: from an angled camera the near
+      // plate can be far from the hands, and the bar rests on the floor between reps
+      if (bodyOk && !trusted) hint = [0, 1].map((k) => [nanMedian(wristHist.map((q) => q[k][0])), nanMedian(wristHist.map((q) => q[k][1]))]);
     }
     const g = makeGray(cv, img);
     let b = null;
@@ -260,13 +276,15 @@ export async function analyze(video, opts, progress = () => {}) {
     }
   }
   const set = setMetrics(rows, scene.m_per_px);
-  // horizontal checks are less trustworthy from an angled or moving camera
-  const hFactor = ["borderline", "not side-on"].includes(scene.camera_ok) ? 0.5 : camUsed ? 0.75 : 1;
+  // horizontal checks are less trustworthy from a moving camera, and from an angled one
+  // they mostly measure the angle (the near plate sits off to the side of the body):
+  // not measured
+  const hFactor = ["borderline", "not side-on"].includes(scene.camera_ok) ? 0 : camUsed ? 0.75 : 1;
   rows.forEach((r) => Object.assign(r, scoreRep(lift, r, hFactor)));
   const unscored = rows.filter((r) => r.score === null).length;
   if (unscored) warnings.push(`${unscored} rep${unscored > 1 ? "s" : ""} not scored: no check could be measured`);
   const hid = rows.map((r, k) => (r.legs_hidden_at_turn ? k + 1 : null)).filter(Boolean);
-  if (hid.length) warnings.push(`hips/knees hidden (behind the plate or out of view) at the bottom of rep${hid.length > 1 ? "s" : ""} ${hid.join(", ")}: depth and leg angles there are not measured. Film from slightly further back or lower, or from the side where the plate doesn't cover the legs.`);
+  if (hid.length) warnings.push(`hips/knees hidden (behind the plate or out of view) at the ${lift.rest === "top" ? "bottom" : "top"} of rep${hid.length > 1 ? "s" : ""} ${hid.join(", ")}: depth and leg angles there are not measured. Film from slightly further back or lower, or from the side where the plate doesn't cover the legs.`);
   const scores = rows.map((r) => r.score).filter((s) => s !== null);
   set.mean_score = scores.length ? Math.round(scores.reduce((a, b) => a + b, 0) / scores.length) : null;
   if (rows.length) {
@@ -285,7 +303,7 @@ export async function analyze(video, opts, progress = () => {}) {
     weight: opts.weight || null, unit: opts.unit || "lb", fps, frames: n, w, h,
     tracking: { pose_detection_rate: rate, pose_source: pose ? poseSource : null, bar_source: bar ? bar.source : lift.signal,
                 bar_hit_rate: bar ? bar.hit_rate : null, plate_radius_px: bar ? bar.radius_px : null,
-                camera_compensated: !!camUsed },
+                camera_compensated: !!camUsed, plate_picked: trusted && !!bar && bar.source === "plate" },
     scene: { side: scene.side, facing: scene.facing > 0 ? "right" : "left", midfoot_x_px: scene.midfoot_x,
              m_per_px: scene.m_per_px, scale_source: scene.scale_source, camera_ratio: scene.camera_ratio,
              camera: scene.camera_ok },

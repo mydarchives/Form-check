@@ -115,6 +115,26 @@ def find_seed(info: VideoInfo, n_samples: int = 24, hint_xy=None,
     return best
 
 
+def tap_seed(frame: np.ndarray, tx: float, ty: float) -> tuple[float, float, float] | None:
+    """The plate the user pointed at: of the circles around (tx, ty) in this frame, the one
+    with the most complete edge, nearer centres preferred. None if no circle is there."""
+    g = _gray(frame)
+    mag = _grad_mag(g)
+    h = min(g.shape)
+    for p2 in (30, 22):
+        best, best_s = None, 0.0
+        for x, y, r in _hough(g, 0.04 * h, 0.35 * h, 0.04 * h, p2):
+            d = float(np.hypot(x - tx, y - ty))
+            if d > 0.6 * r:
+                continue
+            s = ring_coverage(mag, x, y, r) / (1.0 + d / r)
+            if s > best_s:
+                best_s, best = s, (float(x), float(y), float(r))
+        if best is not None:
+            return best
+    return None
+
+
 def _grad_mag(gray: np.ndarray) -> np.ndarray:
     g = gray.astype(np.float32)
     return cv2.magnitude(cv2.Sobel(g, cv2.CV_32F, 1, 0), cv2.Sobel(g, cv2.CV_32F, 0, 1))

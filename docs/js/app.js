@@ -24,6 +24,48 @@ $("file").addEventListener("change", (e) => {
 
 function showError(msg) { $("error").hidden = false; $("error").textContent = msg; }
 
+// Show the first frame with the plate the analysis found; the user confirms it or taps the
+// right one. Resolves with { circle, picked } or { skip: true }.
+function confirmPlate({ image, circle, pick }) {
+  const box = $("confirm"), cv = $("confirmCanvas"), ctx = cv.getContext("2d");
+  cv.width = image.width; cv.height = image.height;
+  let cur = circle, picked = false;
+  const draw = () => {
+    ctx.putImageData(image, 0, 0);
+    if (cur) {
+      const lw = Math.max(3, image.width / 160);
+      ctx.lineWidth = lw * 2; ctx.strokeStyle = "rgba(0,0,0,0.6)";
+      ctx.beginPath(); ctx.arc(cur[0], cur[1], cur[2], 0, 2 * Math.PI); ctx.stroke();
+      ctx.lineWidth = lw; ctx.strokeStyle = "#ff3b3b";
+      ctx.beginPath(); ctx.arc(cur[0], cur[1], cur[2], 0, 2 * Math.PI); ctx.stroke();
+    }
+    $("confirmText").textContent = !cur
+      ? "Couldn't find the plate. Tap the centre of the plate at the end of the bar nearest the camera."
+      : picked ? "Is the red circle on the plate now? If not, tap the plate's centre again."
+      : "Is the red circle on the plate at the end of the bar nearest the camera? If not, tap the plate's centre.";
+    $("confirmYes").disabled = !cur;
+  };
+  draw();
+  box.hidden = false; $("progress").hidden = true;
+  box.scrollIntoView({ block: "nearest", behavior: "smooth" });
+  return new Promise((resolve) => {
+    const onTap = (e) => {
+      const rect = cv.getBoundingClientRect();
+      const x = (e.clientX - rect.left) * cv.width / rect.width, y = (e.clientY - rect.top) * cv.height / rect.height;
+      const c = pick(x, y);
+      if (c) { cur = c; picked = true; draw(); }
+      else $("confirmText").textContent = "No plate found there. Tap right on the centre of the plate (the bar's end).";
+    };
+    const done = (v) => {
+      cv.removeEventListener("click", onTap); $("confirmYes").onclick = null; $("confirmSkip").onclick = null;
+      box.hidden = true; $("progress").hidden = false; resolve(v);
+    };
+    cv.addEventListener("click", onTap);
+    $("confirmYes").onclick = () => done({ circle: cur, picked });
+    $("confirmSkip").onclick = () => done({ skip: true });
+  });
+}
+
 let runId = 0;
 const STALL_S = 90; // no progress for this long once frames are being read: stuck
 const LOAD_STALL_S = 150; // before that: downloading the tracking models can be slow on mobile data
@@ -36,12 +78,13 @@ $("go").addEventListener("click", async () => {
   const video = $("video");
   const num = (id) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : null; };
   const run = ++runId; // a stuck run may wake up later: let it no longer touch the page
-  let lastTick = Date.now(), timer = null, reading = false;
+  let lastTick = Date.now(), timer = null, reading = false, waiting = false;
   const onVis = () => { if (!document.hidden) lastTick = Date.now(); }; // a hidden page pauses work
   document.addEventListener("visibilitychange", onVis);
   const stalled = new Promise((_, reject) => {
     timer = setInterval(() => {
       const limit = reading ? STALL_S : LOAD_STALL_S;
+      if (waiting) lastTick = Date.now(); // waiting for the user, not stuck
       if (!document.hidden && Date.now() - lastTick > limit * 1000) {
         reject(new Error(`The analysis has been stuck for over ${limit} s. Reload the page and try again, ` +
           "with other tabs and apps closed. If it keeps happening, try Fast detail or a shorter clip."));
@@ -54,6 +97,11 @@ $("go").addEventListener("click", async () => {
       lift: $("lift").value, reps: num("reps"), weight: num("weight"), unit: $("unit").value,
       heightCm: BODY_ONLY.has($("lift").value) ? num("height") : null, plateCm: 45,
       fileName: file.name, fps: num("detail") || 30,
+      confirmPlate: async (q) => {
+        if (run !== runId) return {};
+        waiting = true;
+        try { return await confirmPlate(q); } finally { waiting = false; lastTick = Date.now(); }
+      },
     };
     lastTick = Date.now();
     const result = await Promise.race([analyze(video, opts, (text, frac) => {
@@ -70,6 +118,7 @@ $("go").addEventListener("click", async () => {
     showError(e.message || String(e));
   } finally {
     clearInterval(timer); document.removeEventListener("visibilitychange", onVis);
+    $("confirm").hidden = true;
     $("go").disabled = !file; $("progress").hidden = true;
   }
 });

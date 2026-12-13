@@ -79,7 +79,7 @@ Overrides, if auto-detection gets it wrong:
 
 | Flag | Use when |
 |---|---|
-| `--seed x,y,r` | the wrong circle was picked as the plate |
+| `--seed x,y` | the wrong circle was picked as the plate: the plate's centre in the first frame, in px (its size is found; `x,y,r` also works). The plate is then followed on its own, not kept near the hands |
 | `--plate-cm 35` | rarely needed: every full-size plate (45 lb / 20 kg, iron or bumper) is 45 cm across, and a plate that looks much smaller than the lifter is detected and distances fall back to body size |
 | `--height-cm 180` | no plate is visible (pull-ups, dips): sets the scale from your height |
 | `--facing left/right`, `--midfoot-px` | the facing direction or mid-foot is wrong |
@@ -98,12 +98,18 @@ Overrides, if auto-detection gets it wrong:
    searched for again near the lifter's hands, so round ceiling lights don't steal it. The radius is
    refined by measuring the outer edge along 64 rays (Hough radii run about 5% small). If the
    plate is lost in more than half the frames, the wrists stand in for the bar.
+   On the website you then check the plate on the first frame: confirm the red circle, or tap
+   the right plate (in a busy gym, circle finding alone can pick a round shape in the
+   background). A plate you picked is followed on its own, not kept near the hands: from an
+   angled camera the near plate can be well away from them, and a deadlift bar rests on the floor
+   between reps. In the Python version, `--seed x,y` does the same.
 3. **Camera motion**: background corners (with the lifter and the plate masked out) are tracked
    frame to frame. A shift/rotation/zoom fit, with outliers thrown out, maps every frame onto
    frame 0, so a gimbal or handheld phone that follows the lifter doesn't hide the bar's movement
    (the clip that prompted this tilted 230 px with each rep). Frames with too few or poorly
    spread background points are assumed to have no camera motion.
-4. **Hidden joints**: when the hips or knees are behind the near plate, or the tracker is unsure
+4. **Hidden joints**: when the hips or knees are well inside the near plate's outline (a joint
+   on its rim is still seen), or the tracker is unsure
    of them, depth and leg angles for that moment are reported as "not seen" and not scored.
 5. **Scale**: plate > lifter height > an assumed 50 cm torso (marked as rough in the report).
 6. **Reps**: displacement from the rest position, with peaks found by prominence. Rep edges are
@@ -121,8 +127,9 @@ Overrides, if auto-detection gets it wrong:
 9. **Scoring**: each check earns partial credit: 1 at its target, 0.5 at the borderline line,
    0 once it's as far past borderline as borderline is from the target, linear in between.
    Checks are weighted by importance (squat: depth 3, bar over mid-foot 2, chest and hips
-   together 2, bar path 1.5, lockout 1). Forward/back checks count ×0.5 when the camera isn't
-   side-on and ×0.75 when it moved. A rep's score is the weighted average of the checks that
+   together 2, bar path 1.5, lockout 1). Forward/back checks (bar over mid-foot, bar drift) aren't
+   scored when the camera isn't side-on (from an angle the near plate sits off to the side of the
+   body, so they mostly measure the angle), and count ×0.75 when it moved. A rep's score is the weighted average of the checks that
    were measured, and the report says how many that was ("3 of 5 checks measured") and which
    ones weren't seen. Every rep with a measured check gets a score, with a confidence label:
    high when at least 80% of the check weight was measured, medium from 50%, low below that.

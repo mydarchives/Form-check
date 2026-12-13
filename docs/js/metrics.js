@@ -75,7 +75,7 @@ export function buildScene(pose, bar, fps, standing, heightM, facing, midfootPx)
     const ratio = nanMedian(Float64Array.from(shSep, (_, i) => (shSep[i] + hpSep[i]) / 2 / torso[i]));
     sc.camera_ratio = ratio;
     sc.camera_ok = ratio < 0.3 ? "good" : ratio < 0.5 ? "borderline" : "not side-on";
-    if (sc.camera_ok !== "good") sc.notes.push(`camera is ${sc.camera_ok} (L/R separation ${ratio.toFixed(2)} of torso); horizontal numbers (bar vs mid-foot, drift) are less reliable`);
+    if (sc.camera_ok !== "good") sc.notes.push(`camera is ${sc.camera_ok} (L/R separation ${ratio.toFixed(2)} of torso); forward/back numbers (bar vs mid-foot, drift) aren't scored. Film from straight side-on, level with the bar`);
   }
   if (facing) sc.facing = facing.toLowerCase().startsWith("r") ? 1 : -1;
   if (midfootPx != null) sc.midfoot_x = midfootPx;
@@ -149,7 +149,7 @@ export function buildSeries(lift, bar, pose, scene, fps) {
       for (let i = 0; i < pose.n; i++) {
         const r = isFin(bar.r[i]) ? bar.r[i] : bar.radius_px;
         for (const j of ["hip", "knee"]) {
-          if (Math.hypot(points[j].x[i] - bar.x[i], points[j].y[i] - bar.y[i]) < 1.05 * r) legsHidden[i] = true;
+          if (Math.hypot(points[j].x[i] - bar.x[i], points[j].y[i] - bar.y[i]) < 0.8 * r) legsHidden[i] = true; // well inside the plate (a joint on its rim is seen)
         }
       }
     }
