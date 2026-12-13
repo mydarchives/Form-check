@@ -30,7 +30,7 @@ Supported: `squat`, `deadlift`, `bench`, `press`, `row`, `pullup`, `dip`, `muscl
 ## Web app
 
 Static site in `docs/`, no build step. The browser libraries and the pose model are included
-in `docs/js/vendor/` and `docs/models/`.
+in `docs/js/vendor/` and `docs/models/` (licenses alongside).
 
 ```bash
 cd docs && python3 -m http.server 8123   # then open http://localhost:8123
@@ -88,6 +88,8 @@ Overrides, if auto-detection gets it wrong:
 ## Pipeline
 
 1. **Body tracking**: every frame (downscaled to 960 px), gaps under 0.25 s filled, then smoothed.
+   If the body is found in under half the frames (head behind the plate), squats switch to the
+   backup tracker (see Accuracy notes).
    The side with higher landmark visibility is used for angles.
 2. **Plate**: Hough circles on sampled frames. Candidates are ranked by (a) how often they show up
    at the same size, (b) how much of the ring has a clear edge (texture only makes partial arcs),
@@ -155,6 +157,15 @@ so back rounding isn't measured.
   (knee bend during the rep). Forward lean is shown live but not scored: it differs between chest
   and triceps dips.
 - Velocity loss as an effort signal assumes the same lift, load and setup.
+- **Head hidden behind the plate** (a back squat filmed at shoulder height): MediaPipe finds a
+  person from the head and face first, so it finds nobody, even with the hips and knees in view.
+  When the body is found in under half the frames, a backup tracker takes over for squats:
+  MoveNet Thunder (Google, Apache 2.0, `docs/models/movenet_thunder.onnx`, converted by
+  `tools/convert_movenet.py`), run about 10 times a second on a crop placed below the plate. Its
+  hip point is less precise (on a test clip, within about 15% of thigh length of where it looked
+  by eye at the bottom of the squat), which the report notes.
+  On the web it is downloaded (12.6 MB) only when a video needs it. Heels and toes aren't
+  tracked by it, so "bar over mid-foot" stays unmeasured.
 
 ## Tests
 

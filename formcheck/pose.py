@@ -53,7 +53,8 @@ class PoseTrack:
 
     @property
     def detected(self) -> np.ndarray:
-        return ~np.isnan(self.xy[:, 0, 0])
+        # any landmark: the backup tracker leaves points it can't see (e.g. the head) empty
+        return ~np.all(np.isnan(self.xy[:, :, 0]), axis=1)
 
     @property
     def detection_rate(self) -> float:

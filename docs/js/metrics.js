@@ -25,7 +25,10 @@ const dist = (a, b) => Float64Array.from(a.x, (_, i) => Math.hypot(a.x[i] - b.x[
 
 export function detectionRate(pose) {
   let k = 0;
-  for (let i = 0; i < pose.n; i++) if (isFin(pose.xy[i * 66])) k++;
+  // any landmark: the backup tracker leaves points it can't see (e.g. the head) empty
+  for (let i = 0; i < pose.n; i++) {
+    for (let j = 0; j < 33; j++) if (isFin(pose.xy[i * 66 + 2 * j])) { k++; break; }
+  }
   return pose.n ? k / pose.n : 0;
 }
 

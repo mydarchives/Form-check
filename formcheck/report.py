@@ -77,7 +77,8 @@ def markdown(r: dict) -> str:
 
     sc, tr = r["scene"], r["tracking"]
     L += ["## How this was measured", "",
-          f"- Body tracking (MediaPipe): person found in {tr['pose_detection_rate']:.0%} of frames; "
+          f"- Body tracking ({'MoveNet backup tracker, head hidden' if tr.get('pose_source') == 'movenet' else 'MediaPipe'}): "
+          f"person found in {tr['pose_detection_rate']:.0%} of frames; "
           f"angles from the {sc['side'] or '–'} side, lifter facing {sc['facing']}. "
           "2-D angles from one camera, typically within about ±5° on a clean side view.",
           f"- Bar: {tr['bar_source']}" + (f", detected in {tr['bar_hit_rate']:.0%} of frames"

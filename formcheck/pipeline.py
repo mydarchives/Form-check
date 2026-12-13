@@ -9,6 +9,7 @@ import numpy as np
 
 from . import bar as B
 from . import history as H
+from . import movenet as MN
 from . import pose as P
 from .lifts import get_lift
 from .metrics import build_scene, build_series, rep_metrics, set_metrics
@@ -43,6 +44,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
     # 1. body tracking
     pose = None
     raw_pose = None
+    pose_source = "mediapipe"
     if use_pose:
         if os.path.exists(model_path):
             _log("tracking body...", verbose)
@@ -90,6 +92,26 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             bar = B.from_wrists(wrist, info.fps)
         else:
             raise RuntimeError("could not find a plate or a person to track")
+        # 2a. the plate hides the head (MediaPipe finds people from the head): find the
+        # body with the backup tracker, in crops placed from the plate
+        if (use_pose and bar.source == "plate" and MN.supports(spec.name)
+                and (raw_pose is None or raw_pose.detection_rate < 0.5)
+                and os.path.exists(MN.MODEL)):
+            _log("head hidden: tracking body with the backup tracker...", verbose)
+            fb = MN.track(info, spec.name, bar.x, bar.y, float(np.nanmedian(bar.r)))
+            step = max(1, round(info.fps / MN.RATE_HZ))
+            sampled = fb.xy[::step]
+            legs = np.zeros(len(sampled), bool)
+            for sd in P.SIDE.values():
+                legs |= np.isfinite(sampled[:, sd["hip"], 0]) & np.isfinite(sampled[:, sd["knee"], 0])
+            _log(f"  hips and knees found in {legs.mean():.0%} of checked frames", verbose)
+            if legs.mean() >= 0.5:
+                raw_pose = fb
+                pose = P.smooth_pose(fb, info.fps)
+                pose_source = "movenet"
+                warnings[:] = [w for w in warnings if not w.startswith("person not detected")]
+                warnings.append("the plate hides the head, so the body was found with a backup "
+                                "tracker: hip and knee positions are less precise")
         if bar.source == "plate" and plate_cm != 45.0:
             bar.r = bar.r * 45.0 / plate_cm  # so the 45 cm scale constant stays right
             bar.raw[:, 2] *= 45.0 / plate_cm
@@ -186,6 +208,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         "fps": info.fps, "frames": info.n_frames,
         "tracking": {
             "pose_detection_rate": pose.detection_rate if pose else 0.0,
+            "pose_source": pose_source if pose else None,
             "bar_source": bar.source if bar else spec.signal,
             "bar_hit_rate": bar.hit_rate if bar else None,
             "plate_radius_px": bar.radius_px if bar else None,

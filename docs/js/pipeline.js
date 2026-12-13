@@ -7,6 +7,7 @@ import { mainFix, scoreRep, confidence } from "./scoring.js";
 import { fillGaps, isFin, medianFilterFinite, nanMedian, smooth } from "./signals.js";
 import { blurred, CameraTracker, findSeed, gradMag, makeGray, PlateTracker } from "./tracker.js";
 import { FrameGrabber } from "./video.js";
+import { supports as mnSupports, loadMoveNet, runMoveNet, fillBetweenChecks, RATE_HZ } from "./movenet.js";
 
 const MIN_ROM_M = 0.08;
 const MAX_BAR_SPEED = 2.5; // m/s; faster than any barbell rep
@@ -101,6 +102,17 @@ export async function analyze(video, opts, progress = () => {}) {
   const plate = seed ? new PlateTracker(cv, seed, fps, n) : null;
   const cam = opts.stabilize === false ? null : new CameraTracker(cv, n, Math.min(1, 640 / Math.max(w, h)));
   const wristHist = [];
+  // the plate hides the head (MediaPipe finds people from the head): find the body with the
+  // backup tracker, in crops placed from the plate
+  let mn = null, fb = null;
+  const mnStep = Math.max(1, Math.round(fps / RATE_HZ));
+  if (plate && !bodyOk && mnSupports(lift.name)) {
+    progress("Head hidden behind the plate: loading the backup body tracker…", null);
+    try {
+      mn = await loadMoveNet(cv);
+      fb = { n, xy: new Float64Array(n * 66).fill(NaN), vis: new Float64Array(n * 33) };
+    } catch (e) { console.warn(e); warnings.push("the backup body tracker couldn't load: no joint angles"); }
+  }
   const t0 = performance.now();
   for (let i = 0; i < n; i++) {
     const img = await grab.grab(i, fps);
@@ -125,6 +137,10 @@ export async function analyze(video, opts, progress = () => {}) {
       b = blurred(cv, g);
       plate.step(i, b, g, () => gradMag(cv, b), hint);
     }
+    if (mn && i % mnStep === 0 && isFin(plate.xs[i])) {
+      const q = runMoveNet(cv, mn, img, plate.xs[i], plate.ys[i], seed[2], lift.name);
+      fb.xy.set(q.xy, i * 66); fb.vis.set(q.vis, i * 33);
+    }
     if (cam) {
       const pl = plate && isFin(plate.xs[i]) ? [plate.xs[i], plate.ys[i], plate.rs[i]] : null;
       cam.step(i, g, box, pl);
@@ -137,9 +153,22 @@ export async function analyze(video, opts, progress = () => {}) {
 
   // 3. tracks
   progress("Measuring reps…", 0.96);
-  let pose = null, poseDraw = null;
-  const rate = detectionRate(raw);
-  if (rate > 0.2) pose = poseDraw = smoothPose(raw, fps);
+  let pose = null, poseDraw = null, poseSource = "mediapipe";
+  let rate = detectionRate(raw);
+  if (fb && rate < 0.5) {
+    fillBetweenChecks(fb.vis, n, mnStep);
+    let checked = 0, legs = 0;
+    for (let i = 0; i < n; i += mnStep) {
+      checked++;
+      if ([[23, 25], [24, 26]].some(([hp, kn]) => isFin(fb.xy[i * 66 + 2 * hp]) && isFin(fb.xy[i * 66 + 2 * kn]))) legs++;
+    }
+    if (checked && legs / checked >= 0.5) {
+      raw.xy = fb.xy; raw.vis = fb.vis; poseSource = "movenet";
+      warnings.push("the plate hides the head, so the body was found with a backup tracker: hip and knee positions are less precise");
+    }
+  }
+  if (poseSource === "movenet") { pose = poseDraw = smoothPose(raw, fps); rate = detectionRate(pose); }
+  else if (rate > 0.2) pose = poseDraw = smoothPose(raw, fps);
   else warnings.push("person not detected in most frames: no joint angles");
   const side = pose ? visibleSide(pose) : null;
   let bar = null;
@@ -254,7 +283,7 @@ export async function analyze(video, opts, progress = () => {}) {
   return {
     video: opts.fileName || "video", lift: lift.name, liftLabel: lift.label,
     weight: opts.weight || null, unit: opts.unit || "lb", fps, frames: n, w, h,
-    tracking: { pose_detection_rate: rate, bar_source: bar ? bar.source : lift.signal,
+    tracking: { pose_detection_rate: rate, pose_source: pose ? poseSource : null, bar_source: bar ? bar.source : lift.signal,
                 bar_hit_rate: bar ? bar.hit_rate : null, plate_radius_px: bar ? bar.radius_px : null,
                 camera_compensated: !!camUsed },
     scene: { side: scene.side, facing: scene.facing > 0 ? "right" : "left", midfoot_x_px: scene.midfoot_x,

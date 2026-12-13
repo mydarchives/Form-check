@@ -59,7 +59,7 @@ export function renderHTML(r, vsHistory) {
   }
   if (r.warnings.length) h += `<h3>Notes</h3><ul class="warn">${r.warnings.map((w) => `<li>${esc(w)}</li>`).join("")}</ul>`;
   h += `<details><summary>How this was measured</summary><ul>
-    <li>Body tracking (MediaPipe, on this device): person found in ${Math.round(100 * tr.pose_detection_rate)}% of frames; angles from the ${sc.side || "–"} side, lifter facing ${sc.facing}. 2-D angles from one camera, about ±5° on a clean side view.</li>
+    <li>Body tracking (${tr.pose_source === "movenet" ? "MoveNet backup tracker, head hidden" : "MediaPipe"}, on this device): person found in ${Math.round(100 * tr.pose_detection_rate)}% of frames; angles from the ${sc.side || "–"} side, lifter facing ${sc.facing}. 2-D angles from one camera, about ±5° on a clean side view.</li>
     <li>Bar: ${tr.bar_source}${tr.bar_hit_rate != null ? `, detected in ${Math.round(100 * tr.bar_hit_rate)}% of frames` : ""}${tr.camera_compensated ? "; camera motion cancelled against the background" : ""}.</li>
     <li>Bar vs mid-foot uses the near plate, which lines up with the body only in a true side view; drift (change within a rep) holds up better than the absolute offset.</li>
     <li>Scale: ${sc.scale_source}${sc.m_per_px ? ` (${(sc.m_per_px * 1000).toFixed(2)} mm/px)` : ""}. Camera: ${sc.camera}.</li>

@@ -1,4 +1,9 @@
+import os
+
 import numpy as np
+import pytest
+
+from formcheck import pose as P
 
 from formcheck.angles import joint_angle, lean_from_vertical
 from formcheck.lifts import get_lift
@@ -154,3 +159,31 @@ def test_dip_shoulder_checks():
                                      "knee_range_deg": 10, **m})
     statuses = {c["key"]: c["status"] for c in r["checks"]}
     assert statuses["shrug"] == "borderline" and statuses["tempo"] == "on target"
+
+
+def test_movenet_helpers():
+    from formcheck import movenet as MN
+    # crop: 6.5 plate radii square, centred 2 radii below the plate, mapped onto 256 px
+    m, x0, y0, side = MN.crop_matrix(400.0, 300.0, 100.0, "squat")
+    assert side == 650 and x0 == 75 and y0 == 175
+    corner = m @ np.array([x0 + side, y0 + side, 1.0])
+    assert np.allclose(corner, [256, 256])
+    # visibility between checked frames is interpolated, and held after the last one
+    vis = np.zeros((7, 33)); vis[0, 23] = 1.0; vis[3, 23] = 0.4; vis[6, 23] = 1.0
+    MN.fill_between_checks(vis, 3)
+    assert np.allclose(vis[:, 23], [1.0, 0.8, 0.6, 0.4, 0.6, 0.8, 1.0])
+    # a frame counts as detected when any landmark is found (MoveNet leaves the head empty)
+    xy = np.full((2, 33, 2), np.nan); xy[1, 24] = (10, 20)
+    assert list(P.PoseTrack(xy, np.zeros((2, 33))).detected) == [False, True]
+    assert MN.supports("squat") and not MN.supports("bench")
+
+
+def test_movenet_model_runs():
+    import cv2
+    from formcheck import movenet as MN
+    if not os.path.exists(MN.MODEL):
+        pytest.skip("MoveNet model missing")
+    net = cv2.dnn.readNetFromONNX(MN.MODEL)
+    net.setInput(cv2.dnn.blobFromImage(np.zeros((256, 256, 3), np.uint8)))
+    out = net.forward()
+    assert out.shape == (1, 1, 17, 3) and np.all((out >= 0) & (out <= 1))
