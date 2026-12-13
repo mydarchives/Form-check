@@ -72,7 +72,7 @@ export async function analyze(video, opts, progress = () => {}) {
       samples.push({ gray: b, mag: gradMag(cv, b) });
       g.delete();
     }
-    progress(null, 0.03 * (k + 1) / nS);
+    progress(`Finding the lifter and the plate… (frame ${k + 1} of ${nS})`, 0.03 * (k + 1) / nS);
   }
   let seed = null;
   const bodyOk = sPose.length >= 0.5 * nS; // else hands are unreliable for finding the plate
@@ -93,7 +93,7 @@ export async function analyze(video, opts, progress = () => {}) {
       if (isFin(t)) rRange = [0.25 * t, 1.05 * t];
     }
     seed = opts.seed || await findSeed(cv, samples, hint, rRange, Math.min(w, h),
-      (f) => progress(null, 0.03 + 0.02 * f));
+      (f) => progress(`Searching for the plate… ${Math.round(100 * f)}%${hint ? "" : " (no hands visible, so this takes longer)"}`, 0.03 + 0.02 * f));
     samples.forEach((s) => s.gray.delete());
   }
 
@@ -147,7 +147,7 @@ export async function analyze(video, opts, progress = () => {}) {
     }
     g.delete(); if (b) b.delete();
     const el = (performance.now() - t0) / 1000, left = (el / (i + 1)) * (n - i - 1);
-    progress(`Analyzing frame ${i + 1} of ${n} · about ${Math.ceil(left)} s left`, 0.05 + 0.9 * (i + 1) / n);
+    progress(`Analyzing frame ${i + 1} of ${n}${mn ? " with the backup body tracker" : ""} · about ${left > 90 ? `${Math.ceil(left / 60)} min` : `${Math.ceil(left)} s`} left`, 0.05 + 0.9 * (i + 1) / n);
   }
   if (cam) cam.finish();
 
