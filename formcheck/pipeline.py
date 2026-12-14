@@ -47,8 +47,12 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
     pose_source = "mediapipe"
     if use_pose:
         if os.path.exists(model_path):
+            # others in view: track only around the lifter
+            strip = P.find_lifter_strip(info, model_path)
+            if strip:
+                _log(f"other people in view: tracking the lifter in x {strip[0]}-{strip[1]}", verbose)
             _log("tracking body...", verbose)
-            raw = P.track_pose(info, model_path)
+            raw = P.track_pose(info, model_path, strip=strip)
             _log(f"  person found in {raw.detection_rate:.0%} of frames", verbose)
             if raw.detection_rate > 0.2:
                 raw_pose = raw

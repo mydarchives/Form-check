@@ -229,3 +229,33 @@ def test_plate_found_along_the_bar():
     cs = circles_on_line(img, p0, u, torso)
     near = max((c for c in cs if c[0] >= 0.9 * max(q[0] for q in cs)), key=lambda c: c[3])
     assert abs(near[1] - 540) < 12 and abs(near[2] - 660) < 12 and abs(near[3] - 110) < 12
+
+
+def _person(cx, cy, torso=100.0, spread=40.0):
+    """33 landmarks around a torso centre: shoulders above, hips below, the rest spread."""
+    from formcheck import pose as P
+    xy = np.tile([cx, cy], (33, 1)).astype(float)
+    xy[:, 0] += np.linspace(-spread, spread, 33)
+    xy[[P.L_SHOULDER, P.R_SHOULDER]] = [[cx - 10, cy - torso / 2], [cx + 10, cy - torso / 2]]
+    xy[[P.L_HIP, P.R_HIP]] = [[cx - 10, cy + torso / 2], [cx + 10, cy + torso / 2]]
+    return xy
+
+
+def test_lifter_strip_crops_out_someone_resting_at_the_side():
+    from formcheck import pose as P
+    # lifter in the middle going up and down; someone sitting still at the left
+    samples = [[_person(100, 600), _person(400, 600 - 300 * abs(np.sin(k / 3)))]
+               for k in range(24)]
+    strip = P.lifter_strip(samples, 720)
+    assert strip is not None
+    x0, x1 = strip
+    assert 100 < x0 <= 400 - 40 and x1 >= 400 + 40
+
+
+def test_lifter_strip_ignores_a_second_find_on_the_lifter():
+    from formcheck import pose as P
+    # a lifter lying on a bench, found once more shifted along the body: nothing to crop
+    samples = [[_person(300, 500, spread=200), _person(420, 520)] for k in range(24)]
+    assert P.lifter_strip(samples, 720) is None
+    # nobody else at all
+    assert P.lifter_strip([[_person(300, 500)] for _ in range(24)], 720) is None

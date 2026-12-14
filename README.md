@@ -88,6 +88,11 @@ Overrides, if auto-detection gets it wrong:
 ## Pipeline
 
 1. **Body tracking**: every frame (downscaled to 960 px), gaps under 0.25 s filled, then smoothed.
+   The tracker follows one person, so the lifter is picked out first: everyone is found in 24
+   frames spread over the video, and each person is scored by how often they're seen, their
+   size, how much they move up and down, and how near the middle they are. If someone else is
+   beside the lifter (a person resting in the background, a reflection in a mirror), tracking
+   runs only on a strip of the frame around the lifter.
    If the body is found in under half the frames (head behind the plate), squats switch to the
    backup tracker (see Accuracy notes).
    The side with higher landmark visibility is used for angles.

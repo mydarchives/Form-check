@@ -1,7 +1,7 @@
 // End-to-end analysis in the browser (port of formcheck/pipeline.py).
 import { getLift } from "./lifts.js";
 import { buildScene, buildSeries, detectionRate, point, repMetrics, setMetrics, SIDE, visibleSide } from "./metrics.js";
-import { createPose, detect } from "./pose.js";
+import { createPose, createSearch, detect, detectEveryone, lifterStrip } from "./pose.js";
 import { HANGING, onBarMask, segment } from "./reps.js";
 import { mainFix, scoreRep, confidence } from "./scoring.js";
 import { fillGaps, isFin, medianFilterFinite, nanMedian, smooth } from "./signals.js";
@@ -11,7 +11,7 @@ import { supports as mnSupports, loadMoveNet, runMoveNet, fillBetweenChecks, RAT
 
 const MIN_ROM_M = 0.08;
 const MAX_BAR_SPEED = 2.5; // m/s; faster than any barbell rep
-let landmarker = null;
+let landmarker = null, search = null;
 
 export async function getCv() {
   let cv = window.cv;
@@ -52,6 +52,7 @@ export async function analyze(video, opts, progress = () => {}) {
   const cv = await getCv();
   progress("Loading body tracking model…", 0);
   if (!landmarker) landmarker = await createPose();
+  if (!search) search = await createSearch();
   const grab = new FrameGrabber(video, opts.maxSide || 960);
   const { w, h } = grab;
   const n = Math.max(1, Math.floor(video.duration * fps));
@@ -60,7 +61,8 @@ export async function analyze(video, opts, progress = () => {}) {
 
   // 1. quick look at 24 frames: where is the lifter, which circle is the plate
   progress("Finding the lifter and the plate…", 0);
-  const samples = [], sPose = [];
+  const samples = [], sPeople = [];
+  let sPose = [];
   let firstImg = null;
   const nS = Math.min(24, n);
   for (let k = 0; k < nS; k++) {
@@ -68,17 +70,26 @@ export async function analyze(video, opts, progress = () => {}) {
     const img = await grab.grab(i, fps);
     if (k === 0) firstImg = img;
     const p = detect(landmarker, grab.canvas, w, h, (ts += 1000));
-    if (p) sPose.push(p);
+    sPose.push(p);
+    sPeople.push(detectEveryone(search, grab.canvas, w, h));
     if (lift.signal === "bar") {
       const g = makeGray(cv, img), b = blurred(cv, g);
       const sm = { gray: b, mag: gradMag(cv, b) };
-      // for finding the plate along the bar: the unblurred frame and the hands
-      if (BAR_LINE_LIFTS.has(lift.name) && p) { sm.raw = g; sm.hands = [[p.xy[30], p.xy[31]], [p.xy[32], p.xy[33]]]; }
-      else g.delete();
+      // for finding the plate along the bar: the unblurred frame (hands added below)
+      if (BAR_LINE_LIFTS.has(lift.name)) sm.raw = g; else g.delete();
       samples.push(sm);
     }
     progress(`Finding the lifter and the plate… (frame ${k + 1} of ${nS})`, 0.03 * (k + 1) / nS);
   }
+  // others in view: from here on, look at the lifter only
+  const ls = lifterStrip(sPeople, w);
+  if (ls) sPose = ls.people;
+  samples.forEach((sm, k) => {
+    const p = sPose[k];
+    if (sm.raw && p) sm.hands = [[p.xy[30], p.xy[31]], [p.xy[32], p.xy[33]]];
+    else if (sm.raw) { sm.raw.delete(); delete sm.raw; }
+  });
+  sPose = sPose.filter(Boolean);
   let seed = null, trusted = !!opts.seed; // a plate given by the user is trusted
   let onBar = false; // plate found along the bar
   const bodyOk = sPose.length >= 0.5 * nS; // else hands are unreliable for finding the plate
@@ -141,7 +152,7 @@ export async function analyze(video, opts, progress = () => {}) {
   const t0 = performance.now();
   for (let i = 0; i < n; i++) {
     const img = await grab.grab(i, fps);
-    const p = detect(landmarker, grab.canvas, w, h, (ts += Math.round(1000 / fps)));
+    const p = detect(landmarker, grab.canvas, w, h, (ts += Math.round(1000 / fps)), ls && ls.strip);
     let box = null, hint = null;
     if (p) {
       raw.xy.set(p.xy, i * 66); raw.vis.set(p.vis, i * 33);
