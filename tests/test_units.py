@@ -207,3 +207,25 @@ def test_movenet_model_runs():
     net.setInput(cv2.dnn.blobFromImage(np.zeros((256, 256, 3), np.uint8)))
     out = net.forward()
     assert out.shape == (1, 1, 17, 3) and np.all((out >= 0) & (out <= 1))
+
+
+def test_plate_found_along_the_bar():
+    import cv2
+    from formcheck.bar import bar_line, circles_on_line
+    img = np.full((900, 700), 190, np.uint8)
+    for k in range(12):  # a busy background of round things
+        cv2.circle(img, (60 + 55 * k, 120 + (k % 3) * 70), 45, 90, 4)
+    hands = np.array([[330.0, 560.0], [350.0, 570.0]])
+    a, b = np.array([120.0, 450.0]), np.array([600.0, 690.0])  # bar, ~27 deg
+    cv2.line(img, tuple(a.astype(int)), tuple(b.astype(int)), 120, 6)
+    cv2.circle(img, (540, 660), 110, 30, -1)  # near plate, on the bar
+    cv2.circle(img, (170, 475), 80, 40, -1)   # far plate
+    torso = 150.0
+    line = bar_line(img, hands, torso)
+    assert line is not None
+    p0, u = line
+    ang = np.degrees(np.arctan2(u[1], u[0])) % 180
+    assert abs(ang - 26.6) < 4
+    cs = circles_on_line(img, p0, u, torso)
+    near = max((c for c in cs if c[0] >= 0.9 * max(q[0] for q in cs)), key=lambda c: c[3])
+    assert abs(near[1] - 540) < 12 and abs(near[2] - 660) < 12 and abs(near[3] - 110) < 12

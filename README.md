@@ -91,7 +91,13 @@ Overrides, if auto-detection gets it wrong:
    If the body is found in under half the frames (head behind the plate), squats switch to the
    backup tracker (see Accuracy notes).
    The side with higher landmark visibility is used for angles.
-2. **Plate**: Hough circles on sampled frames. Candidates are ranked by (a) how often they show up
+2. **Plate**: deadlifts and rows first look along the bar: from an angled camera it shows as a
+   long straight line through the hands (the longest run of collinear edges, within 55° of
+   horizontal, at the angle most frames agree on), and the plates sit centred on it. A circle
+   search with the centre held on that line ignores the round shapes all over a gym; of the two
+   plates the bigger (nearer) one is taken, by majority over the frames. A plate found this way
+   is followed on its own, not kept near the hands. If the bar isn't seen as a line (a straight
+   side view, where it points at the camera) or for other lifts: Hough circles on sampled frames. Candidates are ranked by (a) how often they show up
    at the same size, (b) how much of the ring has a clear edge (texture only makes partial arcs),
    and (c) whether they move (a stored plate or a wall clock doesn't). The plate size must fit the
    lifter's torso length. It is tracked frame by frame in a search window. When lost, it is

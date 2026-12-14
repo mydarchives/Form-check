@@ -115,6 +115,144 @@ def find_seed(info: VideoInfo, n_samples: int = 24, hint_xy=None,
     return best
 
 
+# --- finding the plate from the bar: from an angled camera the bar is a long straight line
+# through the hands, and the plates sit centred on it at either end. Searching only for
+# circles centred on that line ignores the round shapes all over a gym.
+BAR_MAX_TILT = 55  # degrees from horizontal: bars run sideways, legs and torso up and down
+BAR_LINE_LIFTS = ("deadlift", "row")  # the bar hangs in the hands, in clear view
+
+
+def bar_line(gray: np.ndarray, hands: np.ndarray, torso: float):
+    """The longest run of collinear edge segments through the hands, at most BAR_MAX_TILT from
+    horizontal: (point on it, unit direction) or None."""
+    e = cv2.Canny(cv2.GaussianBlur(gray, (5, 5), 0), 50, 150)
+    lines = cv2.HoughLinesP(e, 1, np.pi / 180, 40, minLineLength=max(10, int(0.25 * torso)),
+                            maxLineGap=max(2, int(0.08 * torso)))
+    if lines is None:
+        return None
+    L = lines.reshape(-1, 4).astype(float)
+    tol = max(3.0, 0.03 * torso)
+    best, best_len = None, 1.5 * torso  # at least this long in all
+    for x1, y1, x2, y2 in L:
+        u = np.array([x2 - x1, y2 - y1])
+        u /= np.hypot(*u)
+        if abs(u[1]) > np.sin(np.radians(BAR_MAX_TILT)):
+            continue
+        nrm = np.array([-u[1], u[0]])
+        p0 = np.array([x1, y1])
+        if min(abs(float((h - p0) @ nrm)) for h in hands) > 0.35 * torso:
+            continue
+        ok = (np.abs((L[:, :2] - p0) @ nrm) < tol) & (np.abs((L[:, 2:] - p0) @ nrm) < tol)
+        tot = float(np.hypot(L[ok, 2] - L[ok, 0], L[ok, 3] - L[ok, 1]).sum())
+        if tot > best_len:
+            best_len, best = tot, (p0, u)
+    return best
+
+
+def circles_on_line(gray: np.ndarray, p0, u, torso: float, step: float = 3.0):
+    """Circle search with the centre on the line p0 + t*u: each edge point votes for the
+    centres and radii it could be on the rim of, if its edge faces that centre. Returns up
+    to 6 (rim coverage 0-1, x, y, r), best first."""
+    nrm = np.array([-u[1], u[0]])
+    g = cv2.GaussianBlur(gray, (5, 5), 0)
+    gf = g.astype(np.float32)
+    gx, gy = cv2.Sobel(gf, cv2.CV_32F, 1, 0), cv2.Sobel(gf, cv2.CV_32F, 0, 1)
+    ys, xs = np.nonzero(cv2.Canny(g, 40, 120))
+    t = (xs - p0[0]) * u[0] + (ys - p0[1]) * u[1]
+    s = (xs - p0[0]) * nrm[0] + (ys - p0[1]) * nrm[1]
+    rmin, rmax = 0.3 * torso, 1.2 * torso
+    keep = (np.abs(s) < rmax) & (np.abs(s) > 0.15 * rmin)  # not the bar's own edges
+    if keep.sum() < 20:
+        return []
+    t, s, xk, yk = t[keep], s[keep], xs[keep], ys[keep]
+    gt = gx[yk, xk] * u[0] + gy[yk, xk] * u[1]
+    gs = gx[yk, xk] * nrm[0] + gy[yk, xk] * nrm[1]
+    gm = np.hypot(gt, gs) + 1e-6
+    t0s = np.arange(t.min(), t.max() + step, step)
+    nr = int((rmax - rmin) / step)
+    acc = np.zeros((len(t0s), nr))
+    for k, t0 in enumerate(t0s):
+        dt = t - t0
+        r = np.hypot(dt, s)
+        ok = (r >= rmin) & (r < rmin + nr * step)
+        if not ok.any():
+            continue
+        dt, ss, rr = dt[ok], s[ok], r[ok]
+        facing = np.abs(dt * gt[ok] + ss * gs[ok]) / (rr * gm[ok]) > 0.85
+        # each of 64 directions counts once, so one long straight edge can't fake a circle;
+        # a rim may wander one size step (a plate seen at an angle is a slight oval)
+        rb = ((rr[facing] - rmin) / step).astype(int)
+        ab = ((np.arctan2(ss[facing], dt[facing]) + np.pi) / (2 * np.pi) * 64).astype(int) % 64
+        cell = np.zeros((nr, 64), bool)
+        cell[rb, ab] = True
+        c3 = cell.copy()
+        c3[1:] |= cell[:-1]
+        c3[:-1] |= cell[1:]
+        acc[k] = c3.sum(1) / 64.0
+    out = []
+    for _ in range(6):
+        k, j = np.unravel_index(int(np.argmax(acc)), acc.shape)
+        if acc[k, j] < 0.3:
+            break
+        r = rmin + j * step
+        x, y = p0 + t0s[k] * u
+        out.append((float(acc[k, j]), float(x), float(y), float(r)))
+        kk = int(0.6 * r / step)
+        acc[max(0, k - kk):k + kk + 1, :] = 0
+    return out
+
+
+def find_seed_on_bar(info: VideoInfo, wrists: np.ndarray, torso: float,
+                     n_samples: int = 24) -> tuple[float, float, float] | None:
+    """The near plate, found along the bar (see bar_line). wrists: (n, 2, 2) per frame.
+    None when the bar isn't seen as a line (a straight side view, where it points at the
+    camera) in enough frames."""
+    step = max(1, info.n_frames // n_samples)
+    found = []  # (frame, angle, p0, u)
+    grays = {}
+    for i, frame in frames(info.path):
+        if i % step or i >= len(wrists):
+            continue
+        hands = wrists[i]
+        if not np.isfinite(hands).all():
+            continue
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+        line = bar_line(gray, hands, torso)
+        if line is not None:
+            if line[1][0] < 0:
+                line = (line[0], -line[1])
+            found.append((i, float(np.degrees(np.arctan2(line[1][1], line[1][0]))), *line))
+            grays[i] = gray
+    if len(found) < 4:
+        return None
+    # the bar's angle: the one most frames agree on (others caught a leg or the floor)
+    ang = np.array([f[1] for f in found])
+    votes = np.array([(np.abs(ang - a) < 6).sum() for a in ang])
+    if votes.max() < max(4, 0.25 * len(found)):
+        return None
+    a0 = ang[int(np.argmax(votes))]
+    picks = []
+    for i, a, p0, u in found:
+        if abs(a - a0) >= 6:
+            continue
+        cs = circles_on_line(grays[i], p0, u, torso)
+        if not cs:
+            continue
+        # the plates at both ends are about equally complete; the near one looks bigger
+        top = max(c[0] for c in cs)
+        picks.append(max((c for c in cs if c[0] >= 0.9 * top), key=lambda c: c[3])[1:])
+    if len(picks) < 3:
+        return None
+    P_ = np.array(picks)
+    support = [((np.hypot(P_[:, 0] - x, P_[:, 1] - y) < 0.3 * r) & (np.abs(P_[:, 2] - r) < 0.15 * r))
+               for x, y, r in P_]
+    k = int(np.argmax([m.sum() for m in support]))
+    if support[k].sum() < max(3, 0.4 * len(picks)):
+        return None
+    m = support[k]
+    return float(np.median(P_[m, 0])), float(np.median(P_[m, 1])), float(np.median(P_[m, 2]))
+
+
 def tap_seed(frame: np.ndarray, tx: float, ty: float) -> tuple[float, float, float] | None:
     """The plate the user pointed at: of the circles around (tx, ty) in this frame, the one
     with the most complete edge, nearer centres preferred. None if no circle is there."""

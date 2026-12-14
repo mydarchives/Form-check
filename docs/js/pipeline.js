@@ -5,7 +5,7 @@ import { createPose, detect } from "./pose.js";
 import { HANGING, onBarMask, segment } from "./reps.js";
 import { mainFix, scoreRep, confidence } from "./scoring.js";
 import { fillGaps, isFin, medianFilterFinite, nanMedian, smooth } from "./signals.js";
-import { blurred, CameraTracker, findSeed, gradMag, makeGray, PlateTracker, relocate, tapSeed } from "./tracker.js";
+import { BAR_LINE_LIFTS, blurred, CameraTracker, findSeed, findSeedOnBar, gradMag, makeGray, PlateTracker, relocate, tapSeed } from "./tracker.js";
 import { FrameGrabber } from "./video.js";
 import { supports as mnSupports, loadMoveNet, runMoveNet, fillBetweenChecks, RATE_HZ } from "./movenet.js";
 
@@ -71,12 +71,16 @@ export async function analyze(video, opts, progress = () => {}) {
     if (p) sPose.push(p);
     if (lift.signal === "bar") {
       const g = makeGray(cv, img), b = blurred(cv, g);
-      samples.push({ gray: b, mag: gradMag(cv, b) });
-      g.delete();
+      const sm = { gray: b, mag: gradMag(cv, b) };
+      // for finding the plate along the bar: the unblurred frame and the hands
+      if (BAR_LINE_LIFTS.has(lift.name) && p) { sm.raw = g; sm.hands = [[p.xy[30], p.xy[31]], [p.xy[32], p.xy[33]]]; }
+      else g.delete();
+      samples.push(sm);
     }
     progress(`Finding the lifter and the plate… (frame ${k + 1} of ${nS})`, 0.03 * (k + 1) / nS);
   }
   let seed = null, trusted = !!opts.seed; // a plate given by the user is trusted
+  let onBar = false; // plate found along the bar
   const bodyOk = sPose.length >= 0.5 * nS; // else hands are unreliable for finding the plate
   if (lift.signal === "bar") {
     let hint = null, rRange = null;
@@ -93,8 +97,15 @@ export async function analyze(video, opts, progress = () => {}) {
       // smaller frames, reads the torso shorter (on an angled bench clip, 91 vs 106 px),
       // so allow more here
       if (isFin(t)) rRange = [0.25 * t, 1.05 * t];
+      // a bar held below the hands: look for the plate along the bar first
+      if (!opts.seed && isFin(t) && BAR_LINE_LIFTS.has(lift.name)) {
+        const fr = samples.filter((s) => s.raw && s.hands.flat().every(isFin)).map((s) => ({ gray: s.raw, hands: s.hands }));
+        seed = await findSeedOnBar(cv, fr, t, (f) => progress(`Finding the bar… ${Math.round(100 * f)}%`, 0.03 + 0.02 * f));
+        onBar = !!seed;
+      }
     }
-    seed = opts.seed || await findSeed(cv, samples, hint, rRange, Math.min(w, h),
+    samples.forEach((s) => { if (s.raw) s.raw.delete(); });
+    seed = opts.seed || seed || await findSeed(cv, samples, hint, rRange, Math.min(w, h),
       (f) => progress(`Searching for the plate… ${Math.round(100 * f)}%${hint ? "" : " (no hands visible, so this takes longer)"}`, 0.03 + 0.02 * f));
     // let the user check the plate on the first frame (where tracking starts), and point
     // at the right one if it's wrong: in a busy gym, circle finding alone can pick the
@@ -145,7 +156,7 @@ export async function analyze(video, opts, progress = () => {}) {
       if (wristHist.length > fps) wristHist.shift();
       // a plate the user picked is followed on its own: from an angled camera the near
       // plate can be far from the hands, and the bar rests on the floor between reps
-      if (bodyOk && !trusted) hint = [0, 1].map((k) => [nanMedian(wristHist.map((q) => q[k][0])), nanMedian(wristHist.map((q) => q[k][1]))]);
+      if (bodyOk && !trusted && !onBar) hint = [0, 1].map((k) => [nanMedian(wristHist.map((q) => q[k][0])), nanMedian(wristHist.map((q) => q[k][1]))]);
     }
     const g = makeGray(cv, img);
     let b = null;

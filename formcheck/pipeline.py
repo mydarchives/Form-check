@@ -72,6 +72,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         body_ok = pose is not None and pose.detection_rate >= 0.5
         hint = np.nanmedian(wrists, axis=0) if body_ok else None
         r_range = None
+        torso = float("nan")
         if body_ok:
             # a 45 cm plate's radius is roughly 0.3-0.65x the shoulder-hip length
             torso = np.nanmedian(np.linalg.norm(pose.point(P.SIDE[side]["shoulder"])
@@ -89,10 +90,19 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         # given by the user: trust it, and follow it without the hands (from an angled
         # camera the near plate can be far from them, and when the bar rests on the floor)
         trusted = s is not None
+        on_bar = False
+        if s is None and spec.name in B.BAR_LINE_LIFTS and body_ok and np.isfinite(torso):
+            # a bar held below the hands: look for the plate along the bar first
+            s = B.find_seed_on_bar(info, wrists, torso)
+            on_bar = s is not None
+            if on_bar:
+                _log("  found along the bar", verbose)
         s = s or B.find_seed(info, hint_xy=hint, r_range=r_range)
         if s is not None:
             _log(f"  plate at ({s[0]:.0f}, {s[1]:.0f}) r={s[2]:.0f}px; tracking...", verbose)
-            bar = B.track_plate(info, s, hint=wrists if body_ok and not trusted else None)
+            # a plate the user picked, or found on the bar, is followed on its own
+            follow_hands = body_ok and not trusted and not on_bar
+            bar = B.track_plate(info, s, hint=wrists if follow_hands else None)
             _log(f"  plate detected in {bar.hit_rate:.0%} of frames", verbose)
             if bar.hit_rate < 0.5 and wrist is not None:
                 warnings.append(f"plate only tracked in {bar.hit_rate:.0%} of frames: "

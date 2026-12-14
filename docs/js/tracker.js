@@ -123,6 +123,133 @@ export async function findSeed(cv, samples, hint, rRange, frameMin, onStep = () 
   return bestScore < 0.05 ? null : best;
 }
 
+// --- finding the plate from the bar (formcheck/bar.py find_seed_on_bar): from an angled
+// camera the bar is a long straight line through the hands, and the plates sit centred on it
+// at either end. Searching only for circles centred on that line ignores the round shapes
+// all over a gym.
+const BAR_MAX_TILT = 55; // degrees from horizontal: bars run sideways, legs and torso up and down
+export const BAR_LINE_LIFTS = new Set(["deadlift", "row"]); // the bar hangs in the hands, in clear view
+
+// gray: unblurred Mat. hands: [[x, y], [x, y]]. Returns { p0, u } or null.
+export function barLine(cv, gray, hands, torso) {
+  const b = new cv.Mat(), e = new cv.Mat(), lines = new cv.Mat();
+  cv.GaussianBlur(gray, b, new cv.Size(5, 5), 0);
+  cv.Canny(b, e, 50, 150);
+  cv.HoughLinesP(e, lines, 1, Math.PI / 180, 40, Math.max(10, Math.floor(0.25 * torso)), Math.max(2, Math.floor(0.08 * torso)));
+  const L = [];
+  const ld = lines.data32S; // N lines x 4, whatever the Mat shape
+  for (let k = 0; k + 3 < ld.length; k += 4) L.push([ld[k], ld[k + 1], ld[k + 2], ld[k + 3]]);
+  [b, e, lines].forEach((m) => m.delete());
+  const tol = Math.max(3, 0.03 * torso), maxSin = Math.sin(BAR_MAX_TILT * Math.PI / 180);
+  let best = null, bestLen = 1.5 * torso; // at least this long in all
+  for (const [x1, y1, x2, y2] of L) {
+    const len = Math.hypot(x2 - x1, y2 - y1), ux = (x2 - x1) / len, uy = (y2 - y1) / len;
+    if (Math.abs(uy) > maxSin) continue;
+    const nx = -uy, ny = ux, off = (x, y) => Math.abs((x - x1) * nx + (y - y1) * ny);
+    if (Math.min(...hands.map(([hx, hy]) => off(hx, hy))) > 0.35 * torso) continue;
+    let tot = 0;
+    for (const [a1, b1, a2, b2] of L) if (off(a1, b1) < tol && off(a2, b2) < tol) tot += Math.hypot(a2 - a1, b2 - b1);
+    if (tot > bestLen) { bestLen = tot; best = { p0: [x1, y1], u: [ux, uy] }; }
+  }
+  return best;
+}
+
+// Circle search with the centre on the line p0 + t*u: each edge point votes for the centres
+// and radii it could be on the rim of, if its edge faces that centre. Up to 6
+// [coverage 0-1, x, y, r], best first.
+export function circlesOnLine(cv, gray, p0, u, torso, step = 3) {
+  const [ux, uy] = u, nx = -uy, ny = ux;
+  const g = new cv.Mat(), gf = new cv.Mat(), gx = new cv.Mat(), gy = new cv.Mat(), e = new cv.Mat();
+  cv.GaussianBlur(gray, g, new cv.Size(5, 5), 0);
+  g.convertTo(gf, cv.CV_32F);
+  cv.Sobel(gf, gx, cv.CV_32F, 1, 0); cv.Sobel(gf, gy, cv.CV_32F, 0, 1);
+  cv.Canny(g, e, 40, 120);
+  const W = e.cols, H = e.rows, ed = e.data, GX = gx.data32F, GY = gy.data32F;
+  const rmin = 0.3 * torso, rmax = 1.2 * torso;
+  const T = [], S = [], GT = [], GS = [];
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    if (!ed[y * W + x]) continue;
+    const t = (x - p0[0]) * ux + (y - p0[1]) * uy, s = (x - p0[0]) * nx + (y - p0[1]) * ny;
+    if (Math.abs(s) >= rmax || Math.abs(s) <= 0.15 * rmin) continue; // not the bar's own edges
+    const a = GX[y * W + x], c = GY[y * W + x];
+    T.push(t); S.push(s); GT.push(a * ux + c * uy); GS.push(a * nx + c * ny);
+  }
+  [g, gf, gx, gy, e].forEach((m) => m.delete());
+  if (T.length < 20) return [];
+  let tmin = Infinity, tmax = -Infinity;
+  for (const t of T) { if (t < tmin) tmin = t; if (t > tmax) tmax = t; }
+  const nt = Math.floor((tmax - tmin) / step) + 2, nr = Math.floor((rmax - rmin) / step);
+  const acc = new Float64Array(nt * nr), cell = new Uint8Array(nr * 64);
+  for (let k = 0; k < nt; k++) {
+    const t0 = tmin + k * step;
+    cell.fill(0);
+    for (let q = 0; q < T.length; q++) {
+      const dt = T[q] - t0, s = S[q], r = Math.hypot(dt, s);
+      if (r < rmin || r >= rmin + nr * step) continue;
+      const gm = Math.hypot(GT[q], GS[q]) + 1e-6;
+      if (Math.abs(dt * GT[q] + s * GS[q]) / (r * gm) <= 0.85) continue; // edge must face the centre
+      // each of 64 directions counts once, so one long straight edge can't fake a circle
+      const rb = Math.floor((r - rmin) / step), ab = ((Math.floor((Math.atan2(s, dt) + Math.PI) / (2 * Math.PI) * 64) % 64) + 64) % 64;
+      cell[rb * 64 + ab] = 1;
+    }
+    // a rim may wander one size step (a plate seen at an angle is a slight oval)
+    for (let j = 0; j < nr; j++) {
+      let c = 0;
+      for (let a = 0; a < 64; a++) if (cell[j * 64 + a] || (j > 0 && cell[(j - 1) * 64 + a]) || (j < nr - 1 && cell[(j + 1) * 64 + a])) c++;
+      acc[k * nr + j] = c / 64;
+    }
+  }
+  const out = [];
+  for (let n = 0; n < 6; n++) {
+    let bi = 0;
+    for (let q = 1; q < acc.length; q++) if (acc[q] > acc[bi]) bi = q;
+    if (acc[bi] < 0.3) break;
+    const k = Math.floor(bi / nr), j = bi % nr, r = rmin + j * step, t0 = tmin + k * step;
+    out.push([acc[bi], p0[0] + t0 * ux, p0[1] + t0 * uy, r]);
+    const kk = Math.floor(0.6 * r / step);
+    for (let a = Math.max(0, k - kk); a <= Math.min(nt - 1, k + kk); a++) for (let b = 0; b < nr; b++) acc[a * nr + b] = 0;
+  }
+  return out;
+}
+
+// The near plate, found along the bar. frames: [{ gray (unblurred Mat), hands }]. null when
+// the bar isn't seen as a line in enough frames (a straight side view, where it points at
+// the camera).
+export async function findSeedOnBar(cv, frames, torso, onStep = () => {}) {
+  const found = [];
+  for (const f of frames) {
+    const line = barLine(cv, f.gray, f.hands, torso);
+    if (line) {
+      if (line.u[0] < 0) line.u = [-line.u[0], -line.u[1]];
+      found.push({ f, a: Math.atan2(line.u[1], line.u[0]) * 180 / Math.PI, ...line });
+    }
+  }
+  if (found.length < 4) return null;
+  // the bar's angle: the one most frames agree on (others caught a leg or the floor)
+  const votes = found.map((x) => found.filter((y) => Math.abs(y.a - x.a) < 6).length);
+  const vmax = Math.max(...votes);
+  if (vmax < Math.max(4, 0.25 * found.length)) return null;
+  const a0 = found[votes.indexOf(vmax)].a;
+  const picks = [], use = found.filter((x) => Math.abs(x.a - a0) < 6);
+  for (let k = 0; k < use.length; k++) {
+    const { f, p0, u } = use[k];
+    const cs = circlesOnLine(cv, f.gray, p0, u, torso);
+    onStep((k + 1) / use.length);
+    await new Promise((res) => setTimeout(res, 0));
+    if (!cs.length) continue;
+    // the plates at both ends are about equally complete; the near one looks bigger
+    const top = Math.max(...cs.map((c) => c[0]));
+    const near = cs.filter((c) => c[0] >= 0.9 * top).reduce((a, b) => (b[3] > a[3] ? b : a));
+    picks.push(near.slice(1));
+  }
+  if (picks.length < 3) return null;
+  const sup = picks.map(([x, y, r]) => picks.filter((q) => Math.hypot(q[0] - x, q[1] - y) < 0.3 * r && Math.abs(q[2] - r) < 0.15 * r));
+  const best = sup.reduce((a, b) => (b.length > a.length ? b : a));
+  if (best.length < Math.max(3, 0.4 * picks.length)) return null;
+  const med = (k) => { const v = best.map((q) => q[k]).sort((a, b) => a - b); return v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2; };
+  return [med(0), med(1), med(2)];
+}
+
 // The plate the user pointed at: of the circles around (tx, ty) in this frame (gray:
 // median-blurred Mat, mag: its gradient magnitude), the one with the most complete edge,
 // nearer centres preferred. null if no circle is there (formcheck/bar.py tap_seed).
