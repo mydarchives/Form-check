@@ -72,6 +72,8 @@ LIFTS: dict[str, LiftSpec] = {
           "Touch the same spot every rep."),
         C("rom", "Consistent range", "rom_offset_frac", "absmax", 0.06, 0.12, "frac",
           "Keep the same range of motion rep to rep."),
+        C("hips_down", "Hips stay on the bench", "hip_lift_m", "max", 0.03, 0.05, "m",
+          "Keep the hips on the bench: drive with the legs, but don't bridge the hips up."),
     )),
     "press": LiftSpec("press", "bar", "bottom", (
         C("lockout", "Locked out overhead", "elbow_turn_deg", "min", 165, 155, "deg",
@@ -120,7 +122,7 @@ LIFTS: dict[str, LiftSpec] = {
 WEIGHTS = {
     "squat": {"depth": 3, "midfoot": 2, "hip_shoot": 2, "lockout": 1, "bar_path": 1.5},
     "deadlift": {"midfoot": 2, "bar_close": 2, "hip_shoot": 3, "lockout_hip": 1.5, "lockout_knee": 1},
-    "bench": {"depth": 2, "lockout": 1.5, "touch": 1, "rom": 1.5},
+    "bench": {"depth": 2, "lockout": 1.5, "touch": 1, "rom": 1.5, "hips_down": 2},
     "press": {"lockout": 2, "lean": 2, "bar_path": 1.5},
     "row": {"torso": 2, "rom": 1},
     "pullup": {"chin": 3, "hang": 2, "swing": 1},

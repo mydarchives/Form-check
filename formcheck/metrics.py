@@ -186,6 +186,23 @@ def _most_open(a: np.ndarray | None, i: int, half: int) -> float:
     return float(np.nanmax(w)) if np.any(np.isfinite(w)) else float("nan")
 
 
+def _hip_lift(hip_y: np.ndarray, hidden: np.ndarray | None, s: int, e: int, fps: float) -> float:
+    """How far the hip rises above where it was at the start of the rep, in px (positive =
+    up). Smoothed over ~0.2 s so single-frame jitter in the tracking isn't counted. Not
+    measured when the plate hides the hips for much of the rep (the hip point jumps then)."""
+    if hidden is not None and hidden[s:e + 1].mean() >= 0.3:
+        return float("nan")
+    w = max(1, int(round(0.1 * fps)))
+    seg = hip_y[s:e + 1].copy()
+    if hidden is not None:
+        seg[hidden[s:e + 1]] = np.nan
+    if not np.isfinite(seg).sum() > 2 * w:
+        return float("nan")
+    sm = np.array([np.nanmedian(seg[max(0, i - w):i + w + 1]) for i in range(len(seg))])
+    base = np.nanmedian(seg[:2 * w + 1])
+    return float(base - np.nanmin(sm))
+
+
 def rep_metrics(rep: Rep, lift: LiftSpec, ser: Series, scene: Scene, fps: float) -> dict:
     k = scene.m_per_px or float("nan")
     s, t, e = rep.start, rep.turn, rep.end
@@ -217,11 +234,17 @@ def rep_metrics(rep: Rep, lift: LiftSpec, ser: Series, scene: Scene, fps: float)
 
     A = ser.angles
     half = max(1, int(round(0.25 * fps)))
+    short = max(1, int(round(0.15 * fps)))
     for j in ("knee", "hip", "elbow", "lean", "shin"):
         a = A.get(j)
-        rest_at = _most_open if j in ("knee", "hip", "elbow") else (lambda a_, i, _h: _at(a_, i))
+        bends = j in ("knee", "hip", "elbow")
+        rest_at = _most_open if bends else (lambda a_, i, _h: _at(a_, i))
+        # at the bottom of a lift that starts at the top (bench, dips) the arms or legs are
+        # often behind the plate: use the median of ~0.3 s around the turn, not one frame
+        turn_at = (lambda a_, i, _h: _med(a_, i, short) if a_ is not None else float("nan")) \
+            if bends and lift.rest == "top" else (lambda a_, i, _h: _at(a_, i))
         m[f"{j}_start_deg"] = rest_at(a, s, half)
-        m[f"{j}_turn_deg"] = _at(a, t)
+        m[f"{j}_turn_deg"] = turn_at(a, t, half)
         m[f"{j}_end_deg"] = rest_at(a, e, half)
         if a is not None:
             w = a[s:e + 1]
@@ -256,6 +279,8 @@ def rep_metrics(rep: Rep, lift: LiftSpec, ser: Series, scene: Scene, fps: float)
         hx = pts["hips"][s:e + 1, 0]
         m["swing_ratio"] = float((np.nanmax(hx) - np.nanmin(hx)) / torso) if torso else np.nan
         m.update(_support_metrics(pts, s, t, e, half))
+        # bench: hips rising off the bench during the rep, metres
+        m["hip_lift_m"] = _hip_lift(pts["hip"][:, 1], ser.legs_hidden, s, e, fps) * k
         # legs kicking: how much the knee bends and straightens during the rep
         hid = ser.legs_hidden
         legs_seen = hid is None or hid[s:e + 1].mean() < 0.3

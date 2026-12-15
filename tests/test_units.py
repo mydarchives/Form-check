@@ -271,3 +271,15 @@ def test_a_circle_that_doesnt_move_with_the_shoulders_is_not_the_plate():
     assert not B.moves_with_body(hop.astype(float), shoulders, 200)
     # the lifter hardly moves: can't tell, so keep the plate
     assert B.moves_with_body(hop.astype(float), 500 + 5 * np.sin(t), 200)
+
+
+def test_hip_lift_counts_a_bridge_but_not_jitter_or_hidden_hips():
+    from formcheck.metrics import _hip_lift
+    fps = 30.0
+    rng = np.random.default_rng(0)
+    y = 500 + rng.normal(0, 2, 90)                 # hips on the bench, tracking jitter
+    assert _hip_lift(y, None, 0, 89, fps) < 6
+    y2 = y.copy(); y2[40:60] -= 40                 # hips bridge 40 px up mid-rep
+    assert 35 < _hip_lift(y2, None, 0, 89, fps) < 45
+    hid = np.zeros(90, bool); hid[10:60] = True    # plate in front of the hips
+    assert np.isnan(_hip_lift(y2, hid, 0, 89, fps))

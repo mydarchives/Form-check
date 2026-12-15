@@ -183,6 +183,25 @@ const mostOpen = (a, i, half) => {
   return Number.isFinite(v) ? v : NaN;
 };
 
+// how far the hip rises above where it was at the start of the rep, px (positive = up),
+// smoothed over ~0.2 s so single-frame jitter isn't counted. Not measured when the plate
+// hides the hips for much of the rep (the hip point jumps then).
+function hipLift(hy, hid, s, e, fps) {
+  if (hid) {
+    let nh = 0; for (let i = s; i <= e; i++) if (hid[i]) nh++;
+    if (nh / (e - s + 1) >= 0.3) return NaN;
+  }
+  const w = Math.max(1, Math.round(0.1 * fps));
+  const seg = Array.from(hy.slice(s, e + 1), (v, i) => (hid && hid[s + i] ? NaN : v));
+  if (!(seg.filter(Number.isFinite).length > 2 * w)) return NaN;
+  let lo = Infinity;
+  for (let i = 0; i < seg.length; i++) {
+    const v = nanMedian(seg.slice(Math.max(0, i - w), i + w + 1));
+    if (Number.isFinite(v) && v < lo) lo = v;
+  }
+  return lo === Infinity ? NaN : nanMedian(seg.slice(0, 2 * w + 1)) - lo;
+}
+
 export function repMetrics(rep, lift, ser, scene, fps) {
   const k = scene.m_per_px || NaN;
   const { start: s, turn: t, end: e } = rep;
@@ -204,10 +223,15 @@ export function repMetrics(rep, lift, ser, scene, fps) {
     m.bar_vs_midfoot_turn_m = (x[t] - scene.midfoot_x) * scene.facing * k;
   }
   const half = Math.max(1, Math.round(0.25 * fps));
+  const short = Math.max(1, Math.round(0.15 * fps));
   for (const j of ["knee", "hip", "elbow", "lean", "shin"]) {
     const a = ser.angles[j];
-    const restAt = ["knee", "hip", "elbow"].includes(j) ? (i) => mostOpen(a, i, half) : (i) => at(a, i);
-    m[`${j}_start_deg`] = restAt(s); m[`${j}_turn_deg`] = at(a, t); m[`${j}_end_deg`] = restAt(e);
+    const bends = ["knee", "hip", "elbow"].includes(j);
+    const restAt = bends ? (i) => mostOpen(a, i, half) : (i) => at(a, i);
+    // at the bottom of a lift that starts at the top (bench, dips) the arms or legs are
+    // often behind the plate: use the median of ~0.3 s around the turn, not one frame
+    const turnAt = bends && lift.rest === "top" ? (i) => (a ? med(a, i, short) : NaN) : (i) => at(a, i);
+    m[`${j}_start_deg`] = restAt(s); m[`${j}_turn_deg`] = turnAt(t); m[`${j}_end_deg`] = restAt(e);
     if (a) { const w = a.slice(s, e + 1); m[`${j}_min_deg`] = nanMin(w); m[`${j}_max_deg`] = nanMax(w); }
   }
   m.lean_range_deg = (m.lean_max_deg ?? NaN) - (m.lean_min_deg ?? NaN);
@@ -231,6 +255,8 @@ export function repMetrics(rep, lift, ser, scene, fps) {
     const torso = nanMedian(torsos);
     m.swing_ratio = torso ? (nanMax(hx) - nanMin(hx)) / torso : NaN;
     Object.assign(m, supportMetrics(P, s, t, e, half));
+    // bench: hips rising off the bench during the rep, metres
+    m.hip_lift_m = hipLift(P.hip.y, ser.legsHidden, s, e, fps) * k;
     // legs kicking: how much the knee bends and straightens during the rep
     const hid = ser.legsHidden;
     let nh = 0; if (hid) for (let i = s; i <= e; i++) if (hid[i]) nh++;
