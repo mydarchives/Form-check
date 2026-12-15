@@ -21,6 +21,21 @@ MIN_ROM_M = 0.08
 MAX_BAR_SPEED = 2.5  # m/s; faster than any barbell rep
 
 
+
+def carrier_name(spec) -> str:
+    """What carries the bar when no plate is seen: the shoulders in a squat (the bar sits on
+    the upper back), else the hands."""
+    return "shoulders" if spec.name == "squat" else "wrists"
+
+
+def carrier_point(spec, pose, side):
+    """(n, 2) track of the body point that carries the bar, or None."""
+    if pose is None:
+        return None
+    if spec.name == "squat":
+        return pose.point(P.SIDE[side]["shoulder"])
+    return pose.point(P.SIDE[side]["wrist"])
+
 def _log(msg, verbose):
     if verbose:
         print(msg, flush=True)
@@ -108,13 +123,23 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             follow_hands = body_ok and not trusted and not on_bar
             bar = B.track_plate(info, s, hint=wrists if follow_hands else None)
             _log(f"  plate detected in {bar.hit_rate:.0%} of frames", verbose)
-            if bar.hit_rate < 0.5 and wrist is not None:
+            # in a squat the bar moves with the shoulders: a circle that doesn't is something
+            # else, e.g. plates stored on the rack while squatting an empty bar
+            carrier = carrier_point(spec, pose, side) if body_ok else None
+            if (spec.name == "squat" and not trusted and carrier is not None and bar.hit_rate >= 0.5
+                    and not B.moves_with_body(bar.raw[:, 1], carrier[:, 1], torso)):
+                _log("  the plate doesn't move with the lifter: not on the bar", verbose)
+                warnings.append("no plate found on the bar (the circle found didn't move with you): "
+                                f"using the {carrier_name(spec)} as the bar (no plate scale)")
+                bar = B.from_wrists(carrier, info.fps, carrier_name(spec))
+            elif bar.hit_rate < 0.5 and wrist is not None:
                 warnings.append(f"plate only tracked in {bar.hit_rate:.0%} of frames: "
                                 "using the wrists as the bar instead")
                 bar = B.from_wrists(wrist, info.fps)
         elif wrist is not None:
-            warnings.append("no plate found: using the wrists as the bar (no plate scale)")
-            bar = B.from_wrists(wrist, info.fps)
+            carrier = carrier_point(spec, pose, side)
+            warnings.append(f"no plate found: using the {carrier_name(spec)} as the bar (no plate scale)")
+            bar = B.from_wrists(carrier, info.fps, carrier_name(spec))
         else:
             raise RuntimeError("could not find a plate or a person to track")
         # 2a. the plate hides the head (MediaPipe finds people from the head): find the

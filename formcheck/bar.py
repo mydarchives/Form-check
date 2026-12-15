@@ -514,9 +514,31 @@ def refine_radius(info: VideoInfo, xs, ys, rs, n_frames: int = 15) -> float | No
     return float(np.median(est)) if est else None
 
 
-def from_wrists(wrist_xy: np.ndarray, fps: float) -> BarTrack:
-    """Fallback when no plate is visible: the hands hold the bar."""
-    return make_track(wrist_xy[:, 0], wrist_xy[:, 1], np.full(len(wrist_xy), np.nan), fps, "wrist")
+def from_wrists(wrist_xy: np.ndarray, fps: float, source: str = "wrist") -> BarTrack:
+    """Fallback when no plate is visible: the hands hold the bar (or, in a squat, the
+    shoulders carry it)."""
+    return make_track(wrist_xy[:, 0], wrist_xy[:, 1], np.full(len(wrist_xy), np.nan), fps, source)
+
+
+def moves_with_body(plate_y: np.ndarray, body_y: np.ndarray, torso: float) -> bool:
+    """Whether a tracked circle moves up and down with the body point that carries the bar
+    the whole time (the shoulders in a squat; the hands let go between reps in other lifts,
+    so they can't be used). A circle that doesn't (plates stored on the rack while squatting
+    an empty bar) is not on the bar. On test clips: plate on the bar 0.88 correlation,
+    1.33x the shoulders' travel; stored plates 0.22-0.63, up to 2.1x. True when it can't be
+    told (the body hardly moves, or too few frames)."""
+    ok = np.isfinite(plate_y) & np.isfinite(body_y)
+    if ok.sum() < 10 or not np.isfinite(torso):
+        return True
+    a, b = plate_y[ok], body_y[ok]
+    body_range = np.percentile(b, 95) - np.percentile(b, 5)
+    if body_range < 0.15 * torso:
+        return True
+    plate_range = np.percentile(a, 95) - np.percentile(a, 5)
+    if np.std(a) == 0:
+        return False
+    corr = float(np.corrcoef(a, b)[0, 1])
+    return corr >= 0.7 and 0.5 <= plate_range / body_range <= 1.8
 
 
 def stabilize(track: BarTrack, cam, fps: float) -> BarTrack:

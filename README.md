@@ -108,7 +108,11 @@ Overrides, if auto-detection gets it wrong:
    lifter's torso length. It is tracked frame by frame in a search window. When lost, it is
    searched for again near the lifter's hands, so round ceiling lights don't steal it. The radius is
    refined by measuring the outer edge along 64 rays (Hough radii run about 5% small). If the
-   plate is lost in more than half the frames, the wrists stand in for the bar.
+   plate is lost in more than half the frames, the wrists stand in for the bar. In a squat the
+   plate must also move up and down with the shoulders (correlation at least 0.7, 0.5-1.8x their
+   travel): with an empty bar the only circles in view are other plates, such as ones stored
+   on the rack, and the shoulders stand in for the bar instead. With no plate at all, squats
+   follow the shoulders and other lifts the wrists.
    On the website you then check the plate on the first frame: confirm the red circle, or tap
    the right plate (in a busy gym, circle finding alone can pick a round shape in the
    background). A plate you picked is followed on its own, not kept near the hands: from an

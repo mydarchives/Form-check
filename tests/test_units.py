@@ -259,3 +259,15 @@ def test_lifter_strip_ignores_a_second_find_on_the_lifter():
     assert P.lifter_strip(samples, 720) is None
     # nobody else at all
     assert P.lifter_strip([[_person(300, 500)] for _ in range(24)], 720) is None
+
+
+def test_a_circle_that_doesnt_move_with_the_shoulders_is_not_the_plate():
+    from formcheck import bar as B
+    t = np.linspace(0, 4 * np.pi, 120)
+    shoulders = 500 + 150 * (1 - np.cos(t)) / 2
+    assert B.moves_with_body(shoulders + 3 * np.sin(7 * t), shoulders, 200)  # on the bar
+    # plates stored on the rack: still, with the tracker hopping between them
+    hop = 400 + 300 * (np.arange(120) // 15 % 2)
+    assert not B.moves_with_body(hop.astype(float), shoulders, 200)
+    # the lifter hardly moves: can't tell, so keep the plate
+    assert B.moves_with_body(hop.astype(float), 500 + 5 * np.sin(t), 200)

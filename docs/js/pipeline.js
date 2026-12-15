@@ -41,6 +41,35 @@ function makeBar(xs, ys, rs, fps, source) {
            radius_px: nanMedian(rs), hit_rate: found.filter(Boolean).length / found.length };
 }
 
+const pct = (a, q) => { const b = [...a].sort((x, y) => x - y), i = (b.length - 1) * q / 100, lo = Math.floor(i);
+  return lo + 1 < b.length ? b[lo] + (b[lo + 1] - b[lo]) * (i - lo) : b[lo]; };
+
+// Whether a tracked circle moves up and down with the body point that carries the bar the
+// whole time (the shoulders in a squat; the hands let go between reps in other lifts, so
+// they can't be used). A circle that doesn't (plates stored on the rack while squatting an
+// empty bar) is not on the bar. On test clips: plate on the bar 0.88 correlation, 1.33x the
+// shoulders' travel; stored plates 0.22-0.63, up to 2.1x. True when it can't be told (the
+// body hardly moves, or too few frames).
+export function movesWithBody(plateY, bodyY, torso) {
+  const a = [], b = [];
+  for (let i = 0; i < plateY.length; i++) if (isFin(plateY[i]) && isFin(bodyY[i])) { a.push(plateY[i]); b.push(bodyY[i]); }
+  if (a.length < 10 || !isFin(torso)) return true;
+  const bodyRange = pct(b, 95) - pct(b, 5);
+  if (bodyRange < 0.15 * torso) return true;
+  const plateRange = pct(a, 95) - pct(a, 5);
+  const ma = a.reduce((s, v) => s + v, 0) / a.length, mb = b.reduce((s, v) => s + v, 0) / b.length;
+  let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < a.length; i++) { sab += (a[i] - ma) * (b[i] - mb); saa += (a[i] - ma) ** 2; sbb += (b[i] - mb) ** 2; }
+  if (saa === 0) return false;
+  const corr = sab / Math.sqrt(saa * sbb);
+  return corr >= 0.7 && plateRange / bodyRange >= 0.5 && plateRange / bodyRange <= 1.8;
+}
+
+// What carries the bar when no plate is seen: the shoulders in a squat (the bar sits on the
+// upper back), else the hands.
+const carrierName = (lift) => (lift.name === "squat" ? "shoulders" : "wrists");
+const carrierPoint = (lift, pose, side) => point(pose, SIDE[side][lift.name === "squat" ? "shoulder" : "wrist"]);
+
 function torsoLen(pose, side) {
   const a = point(pose, SIDE[side].shoulder), b = point(pose, SIDE[side].hip);
   return nanMedian(Float64Array.from(a.x, (_, i) => Math.hypot(a.x[i] - b.x[i], a.y[i] - b.y[i])));
@@ -193,6 +222,7 @@ export async function analyze(video, opts, progress = () => {}) {
   progress("Measuring reps…", 0.96);
   let pose = null, poseDraw = null, poseSource = "mediapipe";
   let rate = detectionRate(raw);
+  const bodyOkAll = rate >= 0.5; // MediaPipe found the body in most frames
   if (fb && rate < 0.5) {
     fillBetweenChecks(fb.vis, n, mnStep);
     let checked = 0, legs = 0;
@@ -215,13 +245,20 @@ export async function analyze(video, opts, progress = () => {}) {
     if (plate) {
       const r = plate.result();
       bar = makeBar(r.xs, r.ys, r.rs, fps, "plate");
-      if (bar.hit_rate < 0.5 && wrist) {
+      // in a squat the bar moves with the shoulders: a circle that doesn't is something
+      // else, e.g. plates stored on the rack while squatting an empty bar
+      const carrier = lift.name === "squat" && bodyOkAll && pose ? carrierPoint(lift, pose, side) : null;
+      if (!trusted && carrier && bar.hit_rate >= 0.5 && !movesWithBody(r.ys, carrier.y, torsoLen(pose, side))) {
+        warnings.push(`no plate found on the bar (the circle found didn't move with you): using the ${carrierName(lift)} as the bar (no plate scale)`);
+        bar = makeBar(carrier.x, carrier.y, new Float64Array(n).fill(NaN), fps, carrierName(lift));
+      } else if (bar.hit_rate < 0.5 && wrist) {
         warnings.push(`plate only tracked in ${Math.round(100 * bar.hit_rate)}% of frames: using the wrists as the bar instead`);
         bar = makeBar(wrist.x, wrist.y, new Float64Array(n).fill(NaN), fps, "wrist");
       }
     } else if (wrist) {
-      warnings.push("no plate found: using the wrists as the bar (no plate scale)");
-      bar = makeBar(wrist.x, wrist.y, new Float64Array(n).fill(NaN), fps, "wrist");
+      const carrier = carrierPoint(lift, pose, side);
+      warnings.push(`no plate found: using the ${carrierName(lift)} as the bar (no plate scale)`);
+      bar = makeBar(carrier.x, carrier.y, new Float64Array(n).fill(NaN), fps, carrierName(lift));
     } else throw new Error("Couldn't find a plate or a person to track.");
     if (bar.source === "plate" && opts.plateCm && opts.plateCm !== 45) {
       const k = 45 / opts.plateCm;
