@@ -85,8 +85,11 @@ def markdown(r: dict) -> str:
                                           if tr.get('bar_hit_rate') is not None else "")
           + ("; camera motion cancelled against the background" if tr.get("camera_compensated") else "")
           + ".",
-          "- Bar vs mid-foot uses the near plate, which lines up with the body only in a true side "
-          "view; drift (change within a rep) holds up better than the absolute offset.",
+          ("- Bar vs mid-foot uses the near plate, which lines up with the body only in a true side "
+           if tr['bar_source'] == "plate" else
+           f"- Bar vs mid-foot uses the {tr['bar_source']} in place of the bar, so it is approximate, "
+           "and right only in a true side ")
+          + "view; drift (change within a rep) holds up better than the absolute offset.",
           f"- Scale: {sc['scale_source']}" + (f" ({sc['m_per_px'] * 1000:.2f} mm/px)" if sc['m_per_px'] else "") + ".",
           f"- Camera: {sc['camera']}" + (f" (L/R separation {sc['camera_ratio']:.2f} of torso)"
                                          if sc['camera_ratio'] is not None else "") + ".",
