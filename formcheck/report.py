@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import math
 
+from .tips import tip_for
+
 UNIT_FMT = {"m": lambda v: f"{v * 100:+.1f} cm", "deg": lambda v: f"{v:.0f}°",
             "femur": lambda v: f"{v * 100:+.0f}% femur", "frac": lambda v: f"{v * 100:+.0f}%",
             "torso": lambda v: f"{v:.2f}× torso", "s": lambda v: f"{v:.1f} s",
@@ -12,6 +14,20 @@ MARK = {"on target": "✅", "borderline": "🟡", "fix": "❌", "n/a": "–"}
 
 def _f(v, nd=2):
     return "–" if v is None or (isinstance(v, float) and not math.isfinite(v)) else f"{v:.{nd}f}"
+
+
+BARE = {"m": lambda v: f"{v * 100:g} cm", "deg": lambda v: f"{v:.0f}°", "femur": lambda v: f"{v * 100:.0f}% femur",
+        "frac": lambda v: f"{v * 100:.0f}%", "torso": lambda v: f"{v:.2f}× torso", "s": lambda v: f"{v:.1f} s",
+        "pct": lambda v: f"{v * 100:.0f}%", "arm": lambda v: f"{v * 100:.0f}% upper arm"}
+
+
+def fmt_goal(c: dict) -> str:
+    """The goal for a check, short: ≥155°, ≤0.35× torso, ±5 cm."""
+    t = c.get("target")
+    if t is None:
+        return ""
+    b = BARE.get(c["unit"], lambda x: f"{x:.2f}")(t)
+    return {"min": "≥", "max": "≤"}.get(c.get("kind"), "±") + b
 
 
 def fmt_value(v, unit):
@@ -50,8 +66,8 @@ def markdown(r: dict) -> str:
 
     if r["reps"]:
         checks = r["reps"][0]["checks"]
-        L += ["## Checks", "", "| Check | " + " | ".join(f"Rep {i}" for i in range(1, len(r['reps']) + 1)) + " |",
-              "|---|" + "---|" * len(r["reps"])]
+        L += ["## Checks", "", "| Check | Goal | " + " | ".join(f"Rep {i}" for i in range(1, len(r['reps']) + 1)) + " |",
+              "|---|---|" + "---|" * len(r["reps"])]
         for ci, c in enumerate(checks):
             cells = []
             for x in r["reps"]:
@@ -60,7 +76,12 @@ def markdown(r: dict) -> str:
                     cells.append("not seen")
                 else:
                     cells.append(f"{MARK[cc['status']]} {fmt_value(cc['value'], cc['unit'])}")
-            L.append(f"| {c['label']} | " + " | ".join(cells) + " |")
+            L.append(f"| {c['label']} | {fmt_goal(c)} | " + " | ".join(cells) + " |")
+        L += ["", "What the numbers mean:", ""]
+        for c in checks:
+            tip = tip_for(r["lift"], c["key"])
+            if tip:
+                L.append(f"- **{c['label']}**: {tip['what']}")
         L.append("")
 
     if r.get("fixes"):

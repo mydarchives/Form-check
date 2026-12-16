@@ -4,7 +4,7 @@
 import { drawAnnotations, repAt } from "./overlay.js";
 import { liveAngles, phase, wrap } from "./panel.js";
 import { getLift } from "./lifts.js";
-import { fmtValue } from "./format.js";
+import { fmtGoal, fmtValue } from "./format.js";
 import { tipFor } from "./tips.js";
 
 export const STORY_W = 1080, STORY_H = 1920;
@@ -50,7 +50,7 @@ export class Story {
     this.maxTravel = Math.max(10, ...this.travel.filter(fin));
     this.maxSpeed = Math.max(0.3, ...Array.from(o.vy).filter(fin).map(Math.abs));
     // live panel height (fits the checks list); the video fills the rest
-    this.panelH = (204 + 14 * getLift(result.lift).checks.length) * U;
+    this.panelH = (216 + 14 * getLift(result.lift).checks.length) * U;
     this.crop = this.lifterBox();
     this.blur = document.createElement("canvas");  // tiny copy of the frame, upscaled = blurred backdrop
     this.blur.width = 27; this.blur.height = 48;
@@ -207,27 +207,38 @@ export class Story {
     const done = r.reps.filter((rep) => i >= rep.end).length, show = k >= 0 ? k : done - 1;
     const checks = getLift(r.lift).checks;
     ctx.fillStyle = MUTED; ctx.font = F(700, 8.5);
+    const goalX = W - pad - 74 * U;
+    ctx.textAlign = "right"; ctx.fillText("GOAL", goalX, y + 8 * U); ctx.textAlign = "left";
+    const legend = (yy) => {
+      ctx.fillStyle = MUTED; ctx.font = F(500, 8.5);
+      const parts = ["180° = straight joint"];
+      if (checks.some((c) => c.unit === "torso")) parts.push("torso = shoulder-to-hip length");
+      ctx.fillText(parts.join(" · "), pad, yy);
+    };
     if (show < 0) {
       ctx.fillText("CHECKS", pad, y + 8 * U);
-      ctx.fillStyle = MUTED; ctx.font = F(500, 10);
-      checks.forEach((c, j) => ctx.fillText(`·  ${c.label}`, pad, y + (22 + j * 14) * U));
+      checks.forEach((c, j) => {
+        ctx.fillStyle = MUTED; ctx.font = F(500, 10); ctx.fillText(`·  ${c.label}`, pad, y + (22 + j * 14) * U);
+        ctx.textAlign = "right"; ctx.font = F(600, 9); ctx.fillText(fmtGoal(c), goalX, y + (22 + j * 14) * U); ctx.textAlign = "left";
+      });
+      legend(y + (22 + checks.length * 14 - 2) * U);
       return;
     }
     const rep = r.reps[show], finished = i >= rep.end;
-    ctx.fillText(`REP ${show + 1} CHECKS`, pad, y + 8 * U);
-    ctx.textAlign = "right";
-    ctx.fillText(!finished ? "measuring…" : rep.score == null ? "not scored" : `rep score ${rep.score}`, W - pad, y + 8 * U);
-    ctx.textAlign = "left";
+    ctx.fillText(`REP ${show + 1} CHECKS · ${!finished ? "measuring…" : rep.score == null ? "not scored" : `SCORE ${rep.score}`}`, pad, y + 8 * U);
+    ctx.textAlign = "right"; ctx.fillText("RESULT", W - pad, y + 8 * U); ctx.textAlign = "left";
     let cy = y + 22 * U;
     for (const c of rep.checks) {
       const [mark, col] = finished ? STATUS[c.status] : ["…", MUTED];
       ctx.fillStyle = col; ctx.font = F(900, 11); ctx.fillText(mark, pad + 2 * U, cy);
       ctx.fillStyle = finished ? TEXT : MUTED; ctx.font = F(600, 10.5); ctx.fillText(c.label, pad + 16 * U, cy);
+      ctx.textAlign = "right"; ctx.fillStyle = MUTED; ctx.font = F(600, 9); ctx.fillText(fmtGoal(c), goalX, cy); ctx.textAlign = "left";
       ctx.textAlign = "right"; ctx.fillStyle = finished ? col : MUTED; ctx.font = F(800, 10.5);
       ctx.fillText(!finished ? "" : c.status === "n/a" ? "not seen" : fmtValue(c.value, c.unit), W - pad, cy);
       ctx.textAlign = "left";
       cy += 14 * U;
     }
+    legend(cy - 2 * U);
   }
 
   // after a rep finishes: a coach tip card over the bottom of the video for ~3 s

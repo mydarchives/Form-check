@@ -1,6 +1,6 @@
 // Live analysis panel drawn on a canvas (on screen, and into the exported video).
 import { getLift } from "./lifts.js";
-import { fmtValue } from "./format.js";
+import { fmtGoal, fmtValue } from "./format.js";
 
 const fin = Number.isFinite;
 const BG = "#10161e", LINE = "#243041", TEXT = "#e5e7eb", MUTED = "#94a3b8";
@@ -57,7 +57,7 @@ export class Panel {
   // height needed to show everything at width W
   neededHeight(W) {
     const u = W / 360, nA = liveAngles(this.r).length, nC = getLift(this.r.lift).checks.length;
-    return Math.ceil((16 + 62 + 50 + 16 + 92 + 26 + 18 + 54 + (nA ? 24 + 22 * nA : 0) + 18 + 19 * nC + 70 + 16) * u);
+    return Math.ceil((16 + 62 + 50 + 16 + 92 + 26 + 18 + 54 + (nA ? 24 + 22 * nA : 0) + 18 + 19 * nC + 14 + 70 + 16) * u);
   }
 
   draw(ctx, i, X, Y, W, H) {
@@ -180,9 +180,8 @@ export class Panel {
     if (show >= 0) {
       const rep = r.reps[show], finished = i >= rep.end;
       ctx.fillStyle = MUTED; ctx.font = F(600, 11);
-      ctx.fillText(`REP ${show + 1} CHECKS`, pad, y + 10 * u);
-      ctx.textAlign = "right";
-      ctx.fillText(!finished ? "measuring…" : rep.score == null ? `not scored · ${rep.measured}/${rep.n_checks} seen` : `score ${rep.score} · ${rep.measured}/${rep.n_checks} seen`, W - pad, y + 10 * u);
+      ctx.fillText(`REP ${show + 1} CHECKS · ${!finished ? "measuring…" : rep.score == null ? "not scored" : `SCORE ${rep.score}`}`, pad, y + 10 * u);
+      ctx.textAlign = "right"; ctx.fillText("GOAL", W - pad - 72 * u, y + 10 * u); ctx.fillText("RESULT", W - pad, y + 10 * u);
       ctx.textAlign = "left";
       y += 18 * u;
       for (const c of rep.checks) {
@@ -190,11 +189,15 @@ export class Panel {
         const [mark, col] = finished ? STATUS[c.status] : ["…", MUTED];
         ctx.fillStyle = col; ctx.font = F(800, 13); ctx.fillText(mark, pad, y + 11 * u);
         ctx.fillStyle = finished ? TEXT : MUTED; ctx.font = F(500, 12); ctx.fillText(c.label, pad + 18 * u, y + 11 * u);
+        ctx.textAlign = "right"; ctx.fillStyle = MUTED; ctx.font = F(500, 10.5); ctx.fillText(fmtGoal(c), W - pad - 72 * u, y + 11 * u); ctx.textAlign = "left";
         ctx.textAlign = "right"; ctx.fillStyle = finished ? col : MUTED; ctx.font = F(600, 12);
         ctx.fillText(!finished ? "" : c.status === "n/a" ? "not seen" : fmtValue(c.value, c.unit), W - pad, y + 11 * u);
         ctx.textAlign = "left";
         y += 19 * u;
       }
+      ctx.fillStyle = MUTED; ctx.font = F(500, 10);
+      ctx.fillText(`180° = straight joint${rep.checks.some((c) => c.unit === "torso") ? " · torso = shoulder-to-hip length" : ""}`, pad, y + 8 * u);
+      y += 14 * u;
       // cue banner
       if (finished) {
         const bad = rep.checks.find((c) => c.status === "fix") || rep.checks.find((c) => c.status === "borderline");

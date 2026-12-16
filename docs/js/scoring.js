@@ -36,7 +36,7 @@ export function scoreRep(lift, metrics, hFactor = 1) {
     totalW += c.weight;
     if (p !== null) { got += w * p; possible += w; measuredW += c.weight; }
     return { key: c.key, label: c.label, value: isFin(value) ? value : null, unit: c.unit,
-             status: evaluate(c, value), points: p, weight: w, cue: c.cue };
+             status: evaluate(c, value), points: p, weight: w, cue: c.cue, kind: c.kind, target: c.target };
   });
   const coverage = totalW ? measuredW / totalW : 0;
   const measured = checks.filter((c) => c.points !== null).length;

@@ -62,7 +62,8 @@ def score_rep(lift: LiftSpec, metrics: dict, horizontal_factor: float = 1.0) -> 
             possible += w
             measured_w += c.weight
         results.append({"key": c.key, "label": c.label, "value": val if w else float("nan"),
-                        "unit": c.unit, "status": evaluate(c, val) if w else "n/a", "points": p, "weight": w, "cue": c.cue})
+                        "unit": c.unit, "status": evaluate(c, val) if w else "n/a", "points": p, "weight": w, "cue": c.cue,
+                        "kind": c.kind, "target": c.target})
     coverage = measured_w / total_w if total_w else 0.0
     measured = sum(1 for r in results if r["points"] is not None)
     score = round(100 * got / possible) if possible else None

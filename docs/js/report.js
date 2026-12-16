@@ -1,5 +1,6 @@
 // Render the result as HTML (on the page) and Markdown (download).
-import { fmtValue } from "./format.js";
+import { fmtGoal, fmtValue } from "./format.js";
+import { tipFor } from "./tips.js";
 import { scoreColor } from "./overlay.js";
 
 export { fmtValue };
@@ -39,14 +40,16 @@ export function renderHTML(r, vsHistory) {
   h += `</table></div>`;
 
   if (r.reps.length) {
-    h += `<h3>Checks</h3><div class="scroll"><table><tr><th>Check</th>${r.reps.map((_, k) => `<th>Rep ${k + 1}</th>`).join("")}</tr>`;
+    h += `<h3>Checks</h3><div class="scroll"><table><tr><th>Check</th><th>Goal</th>${r.reps.map((_, k) => `<th>Rep ${k + 1}</th>`).join("")}</tr>`;
     r.reps[0].checks.forEach((c, ci) => {
-      h += `<tr><td>${esc(c.label)}</td>` + r.reps.map((x) => {
+      h += `<tr><td>${esc(c.label)}</td><td class="na">${esc(fmtGoal(c))}</td>` + r.reps.map((x) => {
         const cc = x.checks[ci];
         return cc.status === "n/a" ? `<td class="na">not seen</td>` : `<td>${MARK[cc.status]} ${fmtValue(cc.value, cc.unit)}</td>`;
       }).join("") + `</tr>`;
     });
     h += `</table></div>`;
+    const means = r.reps[0].checks.map((c) => [c.label, tipFor(r.lift, c.key)]).filter(([, t]) => t);
+    if (means.length) h += `<details class="means"><summary>What the numbers mean</summary><ul>${means.map(([l, t]) => `<li><b>${esc(l)}:</b> ${esc(t.what)}</li>`).join("")}</ul></details>`;
   }
   if (r.fixes && r.fixes.length) {
     h += `<h3>How to fix</h3><ol class="fixes">`;
@@ -89,11 +92,13 @@ export function markdown(r, vsHistory) {
   L.push("", "## Reps", "", "| # | Score | Travel | Mean speed | Peak speed | Up time | Down time |", "|---|---|---|---|---|---|---|");
   r.reps.forEach((x, k) => L.push(`| ${k + 1} | ${x.score ?? "–"} | ${f(x.rom_m * 100, 0)} cm | ${f(x.mean_con_vel)} ${su} | ${f(x.peak_con_vel)} ${su} | ${f(x.con_time_s)} s | ${f(x.ecc_time_s)} s |`));
   if (r.reps.length) {
-    L.push("", "## Checks", "", `| Check | ${r.reps.map((_, k) => `Rep ${k + 1}`).join(" | ")} |`, `|---|${"---|".repeat(r.reps.length)}`);
-    r.reps[0].checks.forEach((c, ci) => L.push(`| ${c.label} | ${r.reps.map((x) => {
+    L.push("", "## Checks", "", `| Check | Goal | ${r.reps.map((_, k) => `Rep ${k + 1}`).join(" | ")} |`, `|---|---|${"---|".repeat(r.reps.length)}`);
+    r.reps[0].checks.forEach((c, ci) => L.push(`| ${c.label} | ${fmtGoal(c)} | ${r.reps.map((x) => {
       const cc = x.checks[ci];
       return cc.status === "n/a" ? "not seen" : `${MARK[cc.status]} ${fmtValue(cc.value, cc.unit)}`;
     }).join(" | ")} |`));
+    L.push("", "What the numbers mean:", "");
+    for (const c of r.reps[0].checks) { const t = tipFor(r.lift, c.key); if (t) L.push(`- **${c.label}**: ${t.what}`); }
   }
   if (r.fixes && r.fixes.length) {
     L.push("", "## How to fix", "");
