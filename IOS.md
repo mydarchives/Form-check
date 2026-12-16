@@ -14,6 +14,9 @@ What the app adds on top of the website:
 - Picking a video offers the Photo Library, Take Video, or Files, with the
   permission messages Apple requires.
 - iPhone only (no iPad build, so the App Store won't ask for iPad screenshots).
+- **Form Check Pro** paywall: the first analysis is free, then $4.99/month or
+  $29.99/year with a 7-day free trial (see step 6). Until the RevenueCat key is
+  filled in, the app stays completely free. The website has no paywall.
 
 Files: `capacitor.config.json` (app id, name, web folder), `package.json`
 (Capacitor packages), `ios/` (the Xcode project), `docs/js/native.js` (save/share
@@ -86,8 +89,11 @@ then press **▶ Run** in Xcode again.
 5. **TestFlight** tab in App Store Connect: add yourself and testers (up to 10,000
    by email or a public link). No full review needed for your own team.
 6. For the public App Store you also need:
-   - a **privacy policy URL** (a page on the website is fine),
-   - **App Privacy** answers: "Data Not Collected" (videos never leave the phone),
+   - a **privacy policy URL**: <https://mydarchives.github.io/Form-check/privacy.html>
+     (if you move the website, update it there and in `docs/js/purchases.js`),
+   - **App Privacy** answers: videos and results are not collected. Because of the
+     subscription, declare **Purchases → Purchase History** (used for App Functionality,
+     not for tracking); RevenueCat's "App Privacy" guide lists the exact answers,
    - screenshots for a 6.9-inch iPhone (1320 × 2868),
    - a description, keywords, support URL, age rating,
    - review notes explaining how to try it (a short sample video helps).
@@ -95,3 +101,50 @@ then press **▶ Run** in Xcode again.
 
 Every new version: bump **Version** (e.g. 1.1) or **Build** number in Xcode
 (target App → General), then Archive and upload again.
+
+## 6. Subscriptions: Form Check Pro
+
+The paywall code is done (`docs/js/purchases.js`). It needs the products set up in
+App Store Connect and RevenueCat (free until you make $2,500/month, then 1%).
+
+**App Store Connect**
+
+1. **Business** (top menu): accept the **Paid Apps Agreement** and fill in bank and
+   tax details. Subscriptions don't work, even for testing, until this is active.
+2. Your app → **Monetization → Subscriptions** → create a group called `Form Check Pro`,
+   then two subscriptions in it:
+
+   | Reference name | Product ID | Duration | Price |
+   |---|---|---|---|
+   | Pro Yearly | `formcheck_pro_yearly` | 1 year | $29.99 |
+   | Pro Monthly | `formcheck_pro_monthly` | 1 month | $4.99 |
+
+   For each one: **Introductory Offers → +** → *Free*, *1 week*, all countries.
+   Add a display name and description ("Unlimited form checks") and a review
+   screenshot (a screenshot of the paywall is fine).
+3. **Users and Access → Integrations → In-App Purchase** → generate a key and download
+   the `.p8` file (you can download it only once; keep it safe).
+
+**RevenueCat** (<https://app.revenuecat.com>)
+
+1. Create a project → **Apps → + App Store app**: bundle id from step 3.3, upload the
+   `.p8` key with its Key ID and Issuer ID.
+2. **Product catalog → Products**: import both subscriptions.
+3. **Entitlements → +** with identifier `pro`; attach both products.
+4. **Offerings**: the `default` offering with two packages: *Annual* → yearly product,
+   *Monthly* → monthly product.
+5. **API keys**: copy the public **iOS** key (starts with `appl_`) into `RC_IOS_KEY`
+   at the top of `docs/js/purchases.js` (it is meant to be public), then
+   `npx cap sync ios`.
+
+**Xcode**: target App → **Signing & Capabilities → + Capability → In-App Purchase**.
+
+**Testing purchases without paying**
+
+1. App Store Connect → **Users and Access → Sandbox → +** to create a test Apple ID
+   (use an email address you don't use for a real Apple ID).
+2. On the iPhone: **Settings → App Store → Sandbox Account** → sign in with it.
+3. Run the app from Xcode, analyze one video (free), then a second one: the paywall
+   appears and "buying" costs nothing. In the sandbox, time runs fast (a week's trial
+   lasts a few minutes, a year about an hour).
+4. To see the free analysis again, delete the app from the phone and run it again.

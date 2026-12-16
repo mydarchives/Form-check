@@ -6,6 +6,7 @@ import { analyze } from "./pipeline.js";
 import { markdown, renderHTML } from "./report.js";
 import { loadVideo } from "./video.js";
 import { isNativeApp, shareFile } from "./native.js";
+import { canAnalyze, initPurchases, markFreeUsed } from "./purchases.js";
 
 const $ = (id) => document.getElementById(id);
 const BODY_ONLY = new Set(["pullup", "dip", "muscleup"]);
@@ -101,8 +102,11 @@ let runId = 0;
 const STALL_S = 90; // no progress for this long once frames are being read: stuck
 const LOAD_STALL_S = 150; // before that: downloading the tracking models can be slow on mobile data
 
+initPurchases();
+
 $("go").addEventListener("click", async () => {
   if (!file) return;
+  if (!(await canAnalyze())) return; // iPhone app: first analysis free, then Form Check Pro
   $("error").hidden = true; $("go").disabled = true; $("progress").hidden = false;
   $("results").hidden = true;
   if (overlay) overlay.stop();
@@ -143,6 +147,7 @@ $("go").addEventListener("click", async () => {
       if (frac != null) $("pbar").style.width = `${Math.round(frac * 100)}%`;
     }), stalled]);
     window.__lastResult = result; // for automated tests
+    if (result.reps.length) markFreeUsed();
     showResult(result);
   } catch (e) {
     console.error(e);
