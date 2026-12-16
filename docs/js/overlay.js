@@ -19,7 +19,7 @@ export function repAt(result, i) {
   return result.reps.findIndex((r) => i >= r.start && i <= r.end);
 }
 
-function toFrame(o, i, x, y) {
+export function toFrame(o, i, x, y) {
   const A = o.toRef;
   if (!A) return [x, y];
   const a = A.subarray(i * 6, i * 6 + 6), det = a[0] * a[4] - a[1] * a[3], u = x - a[2], v = y - a[5];
@@ -57,14 +57,15 @@ export function drawAnnotations(ctx, result, i, lw) {
   ctx.strokeStyle = ACCENT; ctx.lineWidth = 4 * lw; ctx.lineJoin = "round"; ctx.lineCap = "round";
   ctx.beginPath();
   let started = false;
+  const X = o.dx || o.x, Y = o.dy || o.y; // drawn where the bar is in the picture
   for (let j = lo; j <= i; j++) {
-    if (!fin(o.x[j]) || !fin(o.y[j])) continue;
-    const [x, y] = toFrame(o, i, o.x[j], o.y[j]);
+    if (!fin(X[j]) || !fin(Y[j])) continue;
+    const [x, y] = toFrame(o, i, X[j], Y[j]);
     if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
   }
   ctx.stroke();
-  if (fin(o.x[i])) {
-    const [x, y] = toFrame(o, i, o.x[i], o.y[i]);
+  if (fin(X[i])) {
+    const [x, y] = toFrame(o, i, X[i], Y[i]);
     ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.arc(x, y, 7 * lw, 0, 7); ctx.fill();
   }
   // numbered markers at the joints the panel reports

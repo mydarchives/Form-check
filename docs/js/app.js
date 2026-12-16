@@ -62,20 +62,38 @@ function confirmPlate({ image, circle, pick }) {
   const box = $("confirm"), cv = $("confirmCanvas"), ctx = cv.getContext("2d");
   cv.width = image.width; cv.height = image.height;
   let cur = circle, picked = false;
+  let mode = "plate", end = null; // "end": the user is pointing at the end of an empty bar
+  const lw = Math.max(3, image.width / 160);
+  const ring = (x, y, r, color) => {
+    ctx.lineWidth = lw * 2; ctx.strokeStyle = "rgba(0,0,0,0.6)";
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.stroke();
+    ctx.lineWidth = lw; ctx.strokeStyle = color;
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 2 * Math.PI); ctx.stroke();
+  };
   const draw = () => {
     ctx.putImageData(image, 0, 0);
-    if (cur) {
-      const lw = Math.max(3, image.width / 160);
-      ctx.lineWidth = lw * 2; ctx.strokeStyle = "rgba(0,0,0,0.6)";
-      ctx.beginPath(); ctx.arc(cur[0], cur[1], cur[2], 0, 2 * Math.PI); ctx.stroke();
-      ctx.lineWidth = lw; ctx.strokeStyle = "#ff3b3b";
-      ctx.beginPath(); ctx.arc(cur[0], cur[1], cur[2], 0, 2 * Math.PI); ctx.stroke();
+    if (mode === "plate") {
+      if (cur) ring(cur[0], cur[1], cur[2], "#ff3b3b");
+      $("confirmText").textContent = !cur
+        ? "Couldn't find the plate. Tap the centre of the plate at the end of the bar nearest the camera."
+        : picked ? "Is the red circle on the plate now? If not, tap the plate's centre again."
+        : "Is the red circle on the plate at the end of the bar nearest the camera? If not, tap the plate's centre.";
+      $("confirmYes").textContent = "Yes, that's the plate";
+      $("confirmYes").disabled = !cur;
+      $("confirmEnd").textContent = "Empty bar or no plate in view: tap the end of the bar";
+    } else {
+      if (end) {
+        const r = Math.max(image.width, image.height) * 0.022;
+        ring(end[0], end[1], r, "#3cdc8c");
+        ctx.fillStyle = "#3cdc8c"; ctx.beginPath(); ctx.arc(end[0], end[1], lw, 0, 2 * Math.PI); ctx.fill();
+      }
+      $("confirmText").textContent = end
+        ? "Is the green circle on the end of the bar? If not, tap it again."
+        : "Tap the end of the bar nearest the camera (the tip of the sleeve).";
+      $("confirmYes").textContent = "Yes, follow the end of the bar";
+      $("confirmYes").disabled = !end;
+      $("confirmEnd").textContent = "There's a plate on the bar: pick the plate";
     }
-    $("confirmText").textContent = !cur
-      ? "Couldn't find the plate. Tap the centre of the plate at the end of the bar nearest the camera."
-      : picked ? "Is the red circle on the plate now? If not, tap the plate's centre again."
-      : "Is the red circle on the plate at the end of the bar nearest the camera? If not, tap the plate's centre.";
-    $("confirmYes").disabled = !cur;
   };
   draw();
   box.hidden = false; $("progress").hidden = true;
@@ -84,16 +102,18 @@ function confirmPlate({ image, circle, pick }) {
     const onTap = (e) => {
       const rect = cv.getBoundingClientRect();
       const x = (e.clientX - rect.left) * cv.width / rect.width, y = (e.clientY - rect.top) * cv.height / rect.height;
+      if (mode === "end") { end = [x, y]; draw(); return; }
       const c = pick(x, y);
       if (c) { cur = c; picked = true; draw(); }
-      else $("confirmText").textContent = "No plate found there. Tap right on the centre of the plate (the bar's end).";
+      else $("confirmText").textContent = "No plate found there. Tap right on the centre of the plate (the bar's end). No plates on the bar? Tap the button below.";
     };
     const done = (v) => {
-      cv.removeEventListener("click", onTap); $("confirmYes").onclick = null; $("confirmSkip").onclick = null;
+      cv.removeEventListener("click", onTap); $("confirmYes").onclick = null; $("confirmSkip").onclick = null; $("confirmEnd").onclick = null;
       box.hidden = true; $("progress").hidden = false; resolve(v);
     };
     cv.addEventListener("click", onTap);
-    $("confirmYes").onclick = () => done({ circle: cur, picked });
+    $("confirmYes").onclick = () => done(mode === "end" ? { barEnd: end } : { circle: cur, picked });
+    $("confirmEnd").onclick = () => { mode = mode === "end" ? "plate" : "end"; draw(); box.scrollIntoView({ block: "nearest" }); };
     $("confirmSkip").onclick = () => done({ skip: true });
   });
 }

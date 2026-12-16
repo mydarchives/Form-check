@@ -283,3 +283,20 @@ def test_hip_lift_counts_a_bridge_but_not_jitter_or_hidden_hips():
     assert 35 < _hip_lift(y2, None, 0, 89, fps) < 45
     hid = np.zeros(90, bool); hid[10:60] = True    # plate in front of the hips
     assert np.isnan(_hip_lift(y2, hid, 0, 89, fps))
+
+
+def test_bar_end_vs_body_scale_and_angle():
+    from formcheck.bar import end_vs_body
+    t = np.linspace(0, 4 * np.pi, 200)
+    carrier = np.stack([np.full(200, 300.0), 400 + 80 * (1 - np.cos(t))], 1)
+    # side view: the bar end on top of the shoulders, moving a bit more (nearer the camera)
+    side = np.stack([carrier[:, 0] + 15, 390 + 1.15 * 80 * (1 - np.cos(t))], 1)
+    f = end_vs_body(side, carrier, torso=300)
+    assert abs(f["mag"] - 1.15) < 0.02 and f["offset"] < 0.1
+    # from behind at an angle: far to the side and moving 1.8x as far
+    angled = np.stack([carrier[:, 0] + 250, 380 + 1.8 * 80 * (1 - np.cos(t))], 1)
+    f = end_vs_body(angled, carrier, torso=300)
+    assert abs(f["mag"] - 1.8) < 0.02 and f["offset"] > 0.8
+    # a point that doesn't move with the body: no scale
+    still = np.stack([carrier[:, 0], np.full(200, 380.0) + np.random.default_rng(0).normal(0, 3, 200)], 1)
+    assert end_vs_body(still, carrier, torso=300)["mag"] is None

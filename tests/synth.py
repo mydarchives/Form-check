@@ -110,3 +110,34 @@ def gimbal_video(path, n_reps=3, fps=30, size=(720, 1280), r=110, amp=330, follo
         vw.write(img)
     vw.release()
     return {"n_reps": n_reps, "rom_m": amp * 0.225 / r, "radius": r, "fps": fps, "n": n}
+
+
+def bar_end_video(path, n_reps=3, fps=30, size=(540, 960), amp=260, drift=0):
+    """An empty bar seen end-on at an angle: a steel sleeve with an end cap moving up and
+    down over a busy background (stored plates, a rack, noise). Returns ground truth
+    (tip positions per frame)."""
+    w, h = size
+    n = int((1.0 + n_reps * 2.6 + 1.0) * fps)
+    d = rep_curve(n, fps, n_reps, amp)
+    rng = np.random.default_rng(7)
+    bg = rng.normal(115, 25, (h, w, 3)).clip(0, 255).astype(np.uint8)
+    bg = cv2.GaussianBlur(bg, (5, 5), 0)
+    cv2.rectangle(bg, (int(w * 0.75), 0), (int(w * 0.82), h), (40, 40, 45), -1)  # rack upright
+    draw_plate(bg, w * 0.2, h * 0.75, 70)                                          # stored plate
+    tips = np.zeros((n, 2))
+    vw = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), fps, (w, h))
+    for i in range(n):
+        img = bg.copy()
+        tx, ty = w * 0.55 + drift * d[i] / amp, h * 0.3 + d[i]
+        tips[i] = tx, ty
+        # sleeve: from the tip back up-left out of view, then the end cap
+        p0 = np.array([tx, ty]); u = np.array([-0.8, -0.35]); u /= np.linalg.norm(u)
+        nrm = np.array([-u[1], u[0]]) * 16
+        poly = np.array([p0 + nrm, p0 - nrm, p0 - nrm + u * 600, p0 + nrm + u * 600], np.int32)
+        cv2.fillPoly(img, [poly], (175, 178, 182))
+        cv2.line(img, tuple((p0 + nrm * 0.4).astype(int)), tuple((p0 + nrm * 0.4 + u * 600).astype(int)), (225, 228, 232), 4)
+        cv2.ellipse(img, (int(tx), int(ty)), (12, 17), 20, 0, 360, (150, 150, 145), -1)
+        cv2.ellipse(img, (int(tx), int(ty)), (12, 17), 20, 0, 360, (90, 90, 95), 3)
+        vw.write(img)
+    vw.release()
+    return {"n_reps": n_reps, "tips": tips, "fps": fps, "n": n}

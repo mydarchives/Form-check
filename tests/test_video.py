@@ -5,7 +5,7 @@ import pytest
 
 from formcheck import analyze
 from formcheck.pose import DEFAULT_MODEL, detect_image
-from tests.synth import PERSON, gimbal_video, person_video, plate_video
+from tests.synth import PERSON, bar_end_video, gimbal_video, person_video, plate_video
 
 HAVE_MODEL = os.path.exists(DEFAULT_MODEL)
 
@@ -49,6 +49,21 @@ def test_camera_follow_is_cancelled(tmp_path):
         assert abs(rep["rom_m"] - gt["rom_m"]) / gt["rom_m"] < 0.1
     # without compensation the camera hides most of the movement
     assert np.mean([r["rom_m"] for r in raw["reps"]]) < 0.6 * gt["rom_m"]
+
+
+def test_bar_end_is_followed(tmp_path):
+    from formcheck import bar as B
+    from formcheck.video import probe
+    vid = str(tmp_path / "end.mp4")
+    gt = bar_end_video(vid, n_reps=3, drift=20)
+    t = B.track_bar_end(probe(vid), *gt["tips"][0])
+    assert t.hit_rate > 0.95
+    err = np.hypot(t.raw[:, 0] - gt["tips"][:, 0], t.raw[:, 1] - gt["tips"][:, 1])
+    assert np.nanmedian(err) < 2 and np.nanmax(err) < 8
+    r = analyze(vid, "squat", reps=3, use_pose=False, render=False, bar_end=tuple(gt["tips"][0]),
+                out_dir=str(tmp_path / "out"), verbose=False)
+    assert len(r["reps"]) == 3
+    assert r["tracking"]["bar_source"] == "bar end" and r["tracking"]["plate_picked"]
 
 
 def test_history_compare(tmp_path):

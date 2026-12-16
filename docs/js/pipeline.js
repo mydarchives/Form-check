@@ -5,7 +5,7 @@ import { createPose, createSearch, detect, detectEveryone, lifterStrip } from ".
 import { HANGING, onBarMask, segment } from "./reps.js";
 import { fixList, mainFix, scoreRep, confidence } from "./scoring.js";
 import { fillGaps, isFin, medianFilterFinite, nanMedian, smooth } from "./signals.js";
-import { BAR_LINE_LIFTS, blurred, CameraTracker, findSeed, findSeedOnBar, gradMag, makeGray, PlateTracker, relocate, tapSeed } from "./tracker.js";
+import { BAR_LINE_LIFTS, BarEndTracker, blurred, CameraTracker, findSeed, findSeedOnBar, gradMag, makeGray, PlateTracker, relocate, tapSeed } from "./tracker.js";
 import { FrameGrabber } from "./video.js";
 import { supports as mnSupports, loadMoveNet, runMoveNet, fillBetweenChecks, RATE_HZ } from "./movenet.js";
 
@@ -70,6 +70,29 @@ export function movesWithBody(plateY, bodyY, torso) {
 const carrierName = (lift) => (lift.name === "squat" ? "shoulders" : "wrists");
 const carrierPoint = (lift, pose, side) => point(pose, SIDE[side][lift.name === "squat" ? "shoulder" : "wrist"]);
 
+// (port of end_vs_body in formcheck/bar.py) Compare the bar end with the body point that
+// carries the bar. Unless the camera looks straight along the bar (a true side view), the
+// bar's end is nearer the camera than the body, so it looks bigger and moves further in the
+// picture: mag is how much further (slope of its height against the carrier's; null when
+// it can't be told). offset is how far it sits to the side of the carrier, in torso
+// lengths: about 0 in a side view, large when the camera looks along the body.
+export function endVsBody(ex, ey, cx, cy, torso) {
+  const out = { mag: null, offset: null }, E = [], C = [];
+  for (let i = 0; i < ex.length; i++) if ([ex[i], ey[i], cx[i], cy[i]].every(isFin)) { E.push([ex[i], ey[i]]); C.push([cx[i], cy[i]]); }
+  if (E.length < 10 || !isFin(torso) || torso <= 0) return out;
+  out.offset = nanMedian(E.map((e, k) => Math.abs(e[0] - C[k][0]))) / torso;
+  const a = E.map((e) => e[1]), b = C.map((c) => c[1]);
+  const ma = a.reduce((t, v) => t + v, 0) / a.length, mb = b.reduce((t, v) => t + v, 0) / b.length;
+  let sab = 0, saa = 0, sbb = 0;
+  for (let k = 0; k < a.length; k++) { sab += (a[k] - ma) * (b[k] - mb); saa += (a[k] - ma) ** 2; sbb += (b[k] - mb) ** 2; }
+  if (pct(b, 95) - pct(b, 5) < 0.15 * torso || saa === 0) return out;
+  if (sab / Math.sqrt(saa * sbb) < 0.8) return out;
+  const slope = sab / sbb;
+  if (slope >= 0.6 && slope <= 3.0) out.mag = slope;
+  return out;
+}
+const END_SIDE_MAX = 0.35; // bar end further to the side of the body than this (torso lengths): not a side view
+
 function torsoLen(pose, side) {
   const a = point(pose, SIDE[side].shoulder), b = point(pose, SIDE[side].hip);
   return nanMedian(Float64Array.from(a.x, (_, i) => Math.hypot(a.x[i] - b.x[i], a.y[i] - b.y[i])));
@@ -119,7 +142,8 @@ export async function analyze(video, opts, progress = () => {}) {
     else if (sm.raw) { sm.raw.delete(); delete sm.raw; }
   });
   sPose = sPose.filter(Boolean);
-  let seed = null, trusted = !!opts.seed; // a plate given by the user is trusted
+  let seed = null, trusted = !!opts.seed || !!opts.barEnd; // a plate given by the user is trusted
+  let endTap = opts.barEnd || null; // the end of the bar, tapped by the user (no plate on the bar)
   let onBar = false; // plate found along the bar
   const bodyOk = sPose.length >= 0.5 * nS; // else hands are unreliable for finding the plate
   if (lift.signal === "bar") {
@@ -150,13 +174,15 @@ export async function analyze(video, opts, progress = () => {}) {
     // let the user check the plate on the first frame (where tracking starts), and point
     // at the right one if it's wrong: in a busy gym, circle finding alone can pick the
     // wrong circle
-    if (opts.confirmPlate && samples.length && !opts.seed) {
+    if (endTap) seed = null;
+    else if (opts.confirmPlate && samples.length && !opts.seed) {
       const s0 = samples[0];
       const shown = seed ? relocate(cv, s0.gray, s0.mag, seed[2], [seed[0], seed[1]]) || seed : null;
       progress("Is this the plate?", null);
       const ans = await opts.confirmPlate({ image: firstImg, circle: shown,
         pick: (x, y) => tapSeed(cv, s0.gray, s0.mag, x, y) });
-      if (ans && ans.picked && ans.circle) { seed = ans.circle; trusted = true; }
+      if (ans && ans.barEnd) { seed = null; endTap = ans.barEnd; trusted = true; }
+      else if (ans && ans.picked && ans.circle) { seed = ans.circle; trusted = true; }
       else if (ans && ans.skip) seed = null;
     }
     samples.forEach((s) => s.gray.delete());
@@ -165,6 +191,7 @@ export async function analyze(video, opts, progress = () => {}) {
   // 2. every frame: body, plate, camera
   const raw = { n, xy: new Float64Array(n * 66).fill(NaN), vis: new Float64Array(n * 33) };
   const plate = seed ? new PlateTracker(cv, seed, fps, n) : null;
+  const endT = endTap ? new BarEndTracker(cv, endTap[0], endTap[1], w, h, n) : null;
   const cam = opts.stabilize === false ? null : new CameraTracker(cv, n, Math.min(1, 640 / Math.max(w, h)));
   const wristHist = [];
   // the plate hides the head (MediaPipe finds people from the head): find the body with the
@@ -208,8 +235,11 @@ export async function analyze(video, opts, progress = () => {}) {
       const q = runMoveNet(cv, mn, img, plate.xs[i], plate.ys[i], seed[2], lift.name);
       fb.xy.set(q.xy, i * 66); fb.vis.set(q.vis, i * 33);
     }
+    if (endT) endT.step(i, g);
     if (cam) {
-      const pl = plate && isFin(plate.xs[i]) ? [plate.xs[i], plate.ys[i], plate.rs[i]] : null;
+      // leave the plate (or the bar's end) out of the camera-motion estimate too
+      const pl = plate && isFin(plate.xs[i]) ? [plate.xs[i], plate.ys[i], plate.rs[i]]
+        : endT && isFin(endT.xs[i]) ? [endT.xs[i], endT.ys[i], endT.h] : null;
       cam.step(i, g, box, pl);
     }
     g.delete(); if (b) b.delete();
@@ -217,6 +247,7 @@ export async function analyze(video, opts, progress = () => {}) {
     progress(`Analyzing frame ${i + 1} of ${n}${mn ? " with the backup body tracker" : ""} · about ${left > 90 ? `${Math.ceil(left / 60)} min` : `${Math.ceil(left)} s`} left`, 0.05 + 0.9 * (i + 1) / n);
   }
   if (cam) cam.finish();
+  if (endT) endT.finish();
 
   // 3. tracks
   progress("Measuring reps…", 0.96);
@@ -242,7 +273,15 @@ export async function analyze(video, opts, progress = () => {}) {
   let bar = null;
   if (lift.signal === "bar") {
     const wrist = pose ? point(pose, SIDE[side].wrist) : null;
-    if (plate) {
+    if (endT) {
+      bar = makeBar(endT.xs, endT.ys, new Float64Array(n).fill(NaN), fps, "bar end");
+      bar.markR = endT.h;
+      if (bar.hit_rate < 0.5 && wrist) {
+        warnings.push(`the end of the bar was only followed in ${Math.round(100 * bar.hit_rate)}% of frames: using the ${carrierName(lift)} as the bar instead (no plate scale)`);
+        const carrier = carrierPoint(lift, pose, side);
+        bar = makeBar(carrier.x, carrier.y, new Float64Array(n).fill(NaN), fps, carrierName(lift));
+      }
+    } else if (plate) {
       const r = plate.result();
       bar = makeBar(r.xs, r.ys, r.rs, fps, "plate");
       // in a squat the bar moves with the shoulders: a circle that doesn't is something
@@ -290,6 +329,26 @@ export async function analyze(video, opts, progress = () => {}) {
     }
   }
 
+  // 3c. the end of the bar is nearer the camera than the body unless the camera looks
+  // straight along the bar: scale its movement to the body's, and from an angle where it
+  // sits well to the side of the body, forward/back can't be measured
+  let endAngled = null, barDraw = null; // barDraw: where to draw the trail when the measured track is rescaled
+  if (bar && bar.source === "bar end" && pose && detectionRate(pose) >= 0.5) {
+    const sd = visibleSide(pose), c = carrierPoint(lift, pose, sd);
+    const fit = endVsBody(bar.raw.xs, bar.raw.ys, c.x, c.y, torsoLen(pose, sd));
+    if (fit.mag != null && fit.mag > 1.1) {
+      const { xs, ys, rs } = bar.raw;
+      let k0 = 0; while (k0 < n && !(isFin(xs[k0]) && isFin(ys[k0]))) k0++;
+      if (k0 < n) {
+        const ax = xs[k0], ay = ys[k0];
+        barDraw = bar;
+        bar = makeBar(Float64Array.from(xs, (v) => ax + (v - ax) / fit.mag), Float64Array.from(ys, (v) => ay + (v - ay) / fit.mag), rs, fps, "bar end");
+        warnings.push(`the end of the bar is nearer the camera than you, so it moves ${fit.mag.toFixed(1)}x as far in the picture: its movement was scaled to match your ${carrierName(lift)}`);
+      }
+    }
+    if (fit.offset != null && fit.offset > END_SIDE_MAX) endAngled = fit.offset;
+  }
+
   // 4. scene -> series -> reps (twice; the second pass knows when the lifter stands)
   const heightM = opts.heightCm ? opts.heightCm / 100 : null;
   let scene = buildScene(pose, bar, fps, null, heightM, opts.facing, opts.midfootPx);
@@ -316,13 +375,18 @@ export async function analyze(video, opts, progress = () => {}) {
       scene = buildScene(pose, bar, fps, standing, heightM, opts.facing, opts.midfootPx);
     }
   }
+  if (endAngled != null && scene.camera_ok === "good") {
+    scene.camera_ok = "not side-on";
+    scene.notes.push(`the end of the bar sits well to the side of you in the picture (${endAngled.toFixed(2)} torso): ` +
+      "the camera isn't side-on, so forward/back numbers (bar vs mid-foot, drift) aren't scored. Film from straight side-on, level with the bar");
+  }
   warnings.push(...repWarn, ...scene.notes);
   if (offBarS >= 0.5) warnings.push(`ignored ${offBarS.toFixed(1)} s with the hands off the bar (getting on or off)`);
 
   let rows = reps.map((r) => repMetrics(r, lift, ser, scene, fps));
   // a barbell can't do a rep in under half a second or move over 2.5 m/s: that is the
   // tracker jumping between circles, not a rep
-  if (lift.signal === "bar" && bar && bar.source === "plate") {
+  if (lift.signal === "bar" && bar && (bar.source === "plate" || bar.source === "bar end")) {
     const ok = reps.map((r) => {
       let mx = 0;
       for (let i = r.start; i <= r.end; i++) if (isFin(ser.vy[i])) mx = Math.max(mx, Math.abs(ser.vy[i]));
@@ -362,14 +426,14 @@ export async function analyze(video, opts, progress = () => {}) {
     weight: opts.weight || null, unit: opts.unit || "lb", fps, frames: n, w, h,
     tracking: { pose_detection_rate: rate, pose_source: pose ? poseSource : null, bar_source: bar ? bar.source : lift.signal,
                 bar_hit_rate: bar ? bar.hit_rate : null, plate_radius_px: bar ? bar.radius_px : null,
-                camera_compensated: !!camUsed, plate_picked: trusted && !!bar && bar.source === "plate" },
+                camera_compensated: !!camUsed, plate_picked: trusted && !!bar && (bar.source === "plate" || bar.source === "bar end") },
     scene: { side: scene.side, facing: scene.facing > 0 ? "right" : "left", midfoot_x_px: scene.midfoot_x,
              m_per_px: scene.m_per_px, scale_source: scene.scale_source, camera_ratio: scene.camera_ratio,
              camera: scene.camera_ok },
     set, main_fix: mainFix(rows), fixes: fixList(rows, lift.name), reps: rows, warnings,
     speed_unit: scene.m_per_px ? "m/s" : "px/s",
     // per-frame data for the overlay (not saved to history)
-    _overlay: { poseDraw, x: ser.x, y: ser.y, vy: ser.vy, toRef: camUsed ? camUsed.toRef : null, midfoot: scene.midfoot_x,
+    _overlay: { poseDraw, x: ser.x, y: ser.y, dx: barDraw ? barDraw.x : ser.x, dy: barDraw ? barDraw.y : ser.y, vy: ser.vy, toRef: camUsed ? camUsed.toRef : null, midfoot: scene.midfoot_x,
                 angles: ser.angles, legsHidden: ser.legsHidden, rest: lift.rest, mPerPx: scene.m_per_px },
   };
 }

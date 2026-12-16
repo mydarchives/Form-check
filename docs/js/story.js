@@ -1,7 +1,7 @@
 // Phone-format (9:16) layout for the exported video: a compact live panel on top, the
 // video zoomed in on the lifter below, a coach tip after each rep, and a summary card
 // with how to fix the main faults at the end.
-import { drawAnnotations, repAt } from "./overlay.js";
+import { drawAnnotations, repAt, toFrame } from "./overlay.js";
 import { liveAngles, phase, wrap } from "./panel.js";
 import { getLift } from "./lifts.js";
 import { fmtGoal, fmtValue } from "./format.js";
@@ -69,8 +69,14 @@ export class Story {
       const x = P.xy[i * 66 + 2 * j], y = P.xy[i * 66 + 2 * j + 1];
       if (fin(x) && fin(y)) { xs.push(x); ys.push(y); }
     }
-    for (let i = 0; i < o.x.length; i += 2) if (fin(o.x[i]) && fin(o.y[i])) { xs.push(o.x[i]); ys.push(o.y[i]); }
     let x0 = pct(xs, 0.01), x1 = pct(xs, 0.99), y0 = pct(ys, 0.01), y1 = pct(ys, 0.99);
+    // the bar (its trail and dot) stays in view the whole way too
+    const X = o.dx || o.x, Y = o.dy || o.y, bx = [], by = [];
+    for (let i = 0; i < X.length; i++) if (fin(X[i]) && fin(Y[i])) { const q = toFrame(o, i, X[i], Y[i]); bx.push(q[0]); by.push(q[1]); }
+    if (bx.length) {
+      x0 = Math.min(fin(x0) ? x0 : Infinity, pct(bx, 0.01)); x1 = Math.max(fin(x1) ? x1 : -Infinity, pct(bx, 0.99));
+      y0 = Math.min(fin(y0) ? y0 : Infinity, pct(by, 0.01)); y1 = Math.max(fin(y1) ? y1 : -Infinity, pct(by, 0.99));
+    }
     if (!fin(x0) || !fin(y0)) return { x: 0, y: 0, w: W, h: H };
     const plate = r.tracking.plate_radius_px || 0;
     const mx = Math.max(0.18 * (x1 - x0), plate * 1.1, 0.04 * W), my = Math.max(0.12 * (y1 - y0), plate * 1.1, 0.04 * H);
@@ -227,10 +233,14 @@ export class Story {
       ctx.fillStyle = finished ? TEXT : MUTED; ctx.font = F(650, 10);
       lines.forEach((ln, j) => ctx.fillText(ln, x + 13 * U, y + j * 12 * U));
       y += (lines.length - 1) * 12 * U + 13 * U;
-      ctx.fillStyle = MUTED; ctx.font = F(500, 8.5); ctx.fillText(`goal ${fmtGoal(c)}`, x + 13 * U, y);
+      const goal = `goal ${fmtGoal(c)}`;
+      ctx.fillStyle = MUTED; ctx.font = F(500, 8.5); ctx.fillText(goal, x + 13 * U, y);
       if (finished) {
-        ctx.textAlign = "right"; ctx.fillStyle = col; ctx.font = F(800, 10);
-        ctx.fillText(c.status === "n/a" ? "not seen" : fmtValue(c.value, c.unit), x + cw, y); ctx.textAlign = "left";
+        const gw = ctx.measureText(goal).width, val = c.status === "n/a" ? "not seen" : fmtValue(c.value, c.unit);
+        ctx.font = F(800, 10);
+        if (x + 13 * U + gw + 6 * U > x + cw - ctx.measureText(val).width) y += 12 * U; // no room: next line
+        ctx.textAlign = "right"; ctx.fillStyle = col;
+        ctx.fillText(val, x + cw, y); ctx.textAlign = "left";
       }
       y += 16 * U;
     }

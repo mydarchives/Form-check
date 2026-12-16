@@ -547,3 +547,122 @@ def stabilize(track: BarTrack, cam, fps: float) -> BarTrack:
     xy = cam.apply(raw[:, :2])
     r = raw[:, 2] * cam.scale()
     return make_track(xy[:, 0], xy[:, 1], r, fps, track.source)
+
+
+# ---- following the end of the bar (an empty bar, or no plate in view) ----------------
+# The user taps the end of the bar (the sleeve tip nearest the camera) in the first frame.
+# It is followed by template matching against two templates, the tapped one and the last
+# good match (the sleeve changes look as the bar tilts and moves), in a window around
+# where it was heading. Sizes are fractions of the frame's long side, so the browser
+# version (smaller frames) behaves the same.
+END_PATCH = 0.022    # template half-size
+END_SEARCH = 3.0     # search window half-size, in template half-sizes
+END_MAX_SEARCH = 8.0  # ... widened while lost, up to this
+END_ACCEPT = 0.5     # match score to accept
+END_UPDATE = 0.7     # ... and to refresh the last-good template
+
+
+def _patch(g: np.ndarray, x: float, y: float, h: int) -> np.ndarray | None:
+    x, y = int(round(x)), int(round(y))
+    if x - h < 0 or y - h < 0 or x + h + 1 > g.shape[1] or y + h + 1 > g.shape[0]:
+        return None
+    return g[y - h:y + h + 1, x - h:x + h + 1]
+
+
+class BarEndTracker:
+    def __init__(self, x: float, y: float, size: tuple[int, int]):
+        self.h = max(6, int(round(END_PATCH * max(size))))
+        self.pos = (float(x), float(y))
+        self.vel = (0.0, 0.0)
+        self.t0 = self.tl = None
+        self.misses = 0
+
+    def step(self, g: np.ndarray) -> tuple[float, float, float]:
+        """g: grayscale frame. Returns (x, y, score); x, y NaN when not found."""
+        h = self.h
+        if self.t0 is None:
+            # first frame: take the template at the tap (clamped inside the frame)
+            x = min(max(self.pos[0], h), g.shape[1] - h - 1)
+            y = min(max(self.pos[1], h), g.shape[0] - h - 1)
+            self.t0 = self.tl = _patch(g, x, y, h).copy()
+            self.pos = (x, y)
+            return x, y, 1.0
+        px, py = self.pos[0] + self.vel[0], self.pos[1] + self.vel[1]
+        s = int(round(h * min(END_MAX_SEARCH, END_SEARCH * (1 + 0.5 * self.misses))))
+        x0, y0 = int(max(0, round(px) - s - h)), int(max(0, round(py) - s - h))
+        x1, y1 = int(min(g.shape[1], round(px) + s + h + 1)), int(min(g.shape[0], round(py) + s + h + 1))
+        win = g[y0:y1, x0:x1]
+        best = (-1.0, None)
+        if win.shape[0] > 2 * h + 1 and win.shape[1] > 2 * h + 1:
+            for t in (self.t0, self.tl):
+                r = cv2.matchTemplate(win, t, cv2.TM_CCOEFF_NORMED)
+                _, mv, _, ml = cv2.minMaxLoc(r)
+                if mv > best[0]:
+                    best = (mv, (x0 + ml[0] + h, y0 + ml[1] + h))
+        score, at = best
+        if at is None or score < END_ACCEPT:
+            self.misses += 1
+            self.vel = (0.5 * self.vel[0], 0.5 * self.vel[1])
+            return float("nan"), float("nan"), max(score, 0.0)
+        x, y = float(at[0]), float(at[1])
+        # velocity from the last found position (damped: the bar turns around at each end)
+        k = 1 + self.misses
+        self.vel = (0.5 * (x - self.pos[0]) / k, 0.5 * (y - self.pos[1]) / k)
+        self.pos = (x, y)
+        self.misses = 0
+        if score >= END_UPDATE:
+            p = _patch(g, x, y, h)
+            if p is not None:
+                self.tl = p.copy()
+        return x, y, float(score)
+
+
+def track_bar_end(info: VideoInfo, x: float, y: float) -> BarTrack:
+    """Follow the end of the bar from a point the user tapped in the first frame."""
+    tr = BarEndTracker(x, y, (info.width, info.height))
+    xs, ys = np.full(info.n_frames, np.nan), np.full(info.n_frames, np.nan)
+    for i, frame in frames(info.path):
+        if i >= info.n_frames:
+            break
+        xs[i], ys[i], _ = tr.step(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY))
+    t = make_track(xs, ys, np.full(info.n_frames, np.nan), info.fps, "bar end")
+    t.mark_r = tr.h  # how much to leave out of the camera-motion estimate around it
+    return t
+
+
+def end_vs_body(end_xy: np.ndarray, carrier_xy: np.ndarray, torso: float) -> dict:
+    """Compare the bar end with the body point that carries the bar (shoulders in a squat,
+    hands otherwise). Unless the camera looks straight along the bar (a true side view),
+    the bar's end is nearer the camera than the body, so it looks bigger and moves further
+    in the picture: `mag` is how much further (slope of its height against the carrier's;
+    None when it can't be told). `offset` is how far it sits to the side of the carrier,
+    in torso lengths: about 0 in a side view, large when the camera looks along the body
+    from behind or in front (then forward/back can't be measured)."""
+    out = {"mag": None, "offset": None}
+    ok = np.all(np.isfinite(end_xy), axis=1) & np.all(np.isfinite(carrier_xy), axis=1)
+    if ok.sum() < 10 or not np.isfinite(torso) or torso <= 0:
+        return out
+    e, c = end_xy[ok], carrier_xy[ok]
+    out["offset"] = float(np.median(np.abs(e[:, 0] - c[:, 0]))) / torso
+    if np.percentile(c[:, 1], 95) - np.percentile(c[:, 1], 5) < 0.15 * torso or np.std(e[:, 1]) == 0:
+        return out
+    if np.corrcoef(e[:, 1], c[:, 1])[0, 1] < 0.8:
+        return out
+    a = float(np.polyfit(c[:, 1], e[:, 1], 1)[0])
+    if 0.6 <= a <= 3.0:
+        out["mag"] = a
+    return out
+
+
+def rescale(track: BarTrack, k: float, fps: float) -> BarTrack:
+    """Shrink a track's movement by k about its first position (bar end -> body depth)."""
+    raw = track.raw.copy()
+    ok = np.where(np.all(np.isfinite(raw[:, :2]), axis=1))[0]
+    if not len(ok):
+        return track
+    a = raw[ok[0], :2]
+    raw[:, :2] = a + (raw[:, :2] - a) / k
+    t = make_track(raw[:, 0], raw[:, 1], raw[:, 2], fps, track.source)
+    if hasattr(track, "mark_r"):
+        t.mark_r = track.mark_r
+    return t

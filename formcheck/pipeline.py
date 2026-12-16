@@ -1,6 +1,7 @@
 """End-to-end analysis: video in, metrics + scores + overlay + report out."""
 from __future__ import annotations
 
+import dataclasses
 import json
 import math
 import os
@@ -28,6 +29,10 @@ def carrier_name(spec) -> str:
     return "shoulders" if spec.name == "squat" else "wrists"
 
 
+# bar end further to the side of the body than this (torso lengths): not a side view
+END_SIDE_MAX = 0.35
+
+
 def carrier_point(spec, pose, side):
     """(n, 2) track of the body point that carries the bar, or None."""
     if pose is None:
@@ -44,6 +49,7 @@ def _log(msg, verbose):
 def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb",
             reps: int | None = None, height_cm: float | None = None, facing: str | None = None,
             midfoot_px: float | None = None, seed: tuple[float, ...] | None = None,
+            bar_end: tuple[float, float] | None = None,
             plate_cm: float = 45.0, out_dir: str | None = None, use_pose: bool = True,
             stabilize: bool = True,
             render: bool = True, history_csv: str | None = None, session_date: str | None = None,
@@ -98,8 +104,24 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
                                                 - pose.point(P.SIDE[side]["hip"]), axis=1))
             if np.isfinite(torso):
                 r_range = (0.25 * torso, 0.75 * torso)
-        _log("finding the plate...", verbose)
-        if seed is not None and len(seed) == 2:
+        on_bar = False
+        if bar_end is not None:
+            # no plate on the bar (or none in view): the user pointed at the end of the bar
+            _log(f"following the end of the bar from ({bar_end[0]:.0f}, {bar_end[1]:.0f})...", verbose)
+            s = None
+            trusted = True
+            bar = B.track_bar_end(info, *bar_end)
+            _log(f"  bar end found in {bar.hit_rate:.0%} of frames", verbose)
+            if bar.hit_rate < 0.5 and wrist is not None:
+                carrier = carrier_point(spec, pose, side)
+                warnings.append(f"the end of the bar was only followed in {bar.hit_rate:.0%} of frames: "
+                                f"using the {carrier_name(spec)} as the bar instead (no plate scale)")
+                bar = B.from_wrists(carrier, info.fps, carrier_name(spec))
+        else:
+            _log("finding the plate...", verbose)
+        if bar is not None:
+            pass
+        elif seed is not None and len(seed) == 2:
             # the user pointed at the plate in the first frame
             s = B.tap_seed(read_frame(info.path, 0), *seed)
             if s is None:
@@ -108,16 +130,19 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             s = seed
         # given by the user: trust it, and follow it without the hands (from an angled
         # camera the near plate can be far from them, and when the bar rests on the floor)
-        trusted = s is not None
-        on_bar = False
-        if s is None and spec.name in B.BAR_LINE_LIFTS and body_ok and np.isfinite(torso):
+        if bar is None:
+            trusted = s is not None
+        if bar is None and s is None and spec.name in B.BAR_LINE_LIFTS and body_ok and np.isfinite(torso):
             # a bar held below the hands: look for the plate along the bar first
             s = B.find_seed_on_bar(info, wrists, torso)
             on_bar = s is not None
             if on_bar:
                 _log("  found along the bar", verbose)
-        s = s or B.find_seed(info, hint_xy=hint, r_range=r_range)
-        if s is not None:
+        if bar is None:
+            s = s or B.find_seed(info, hint_xy=hint, r_range=r_range)
+        if bar is not None:
+            pass
+        elif s is not None:
             _log(f"  plate at ({s[0]:.0f}, {s[1]:.0f}) r={s[2]:.0f}px; tracking...", verbose)
             # a plate the user picked, or found on the bar, is followed on its own
             follow_hands = body_ok and not trusted and not on_bar
@@ -174,6 +199,8 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         _log("checking camera motion...", verbose)
         boxes = CAM.person_boxes_from_pose(raw_pose.xy) if raw_pose is not None else None
         plates = bar.raw if bar is not None and bar.source == "plate" else None
+        if bar is not None and bar.source == "bar end":  # leave the bar's end out too
+            plates = np.column_stack([bar.raw[:, :2], np.full(len(bar.raw), getattr(bar, "mark_r", 0.0))])
         motion = CAM.estimate(info, boxes, plates)
         mag = motion.magnitude(info.width, info.height)
         moved = mag["max_shift_px"] > 0.01 * max(info.width, info.height) or mag["zoom_range"] > 1.02
@@ -187,6 +214,27 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
                 bar = B.stabilize(bar, cam, info.fps)
             if raw_pose is not None:
                 pose = P.smooth_pose(P.PoseTrack(cam.apply(raw_pose.xy), raw_pose.vis), info.fps)
+
+    # 2c. the end of the bar is nearer the camera than the body unless the camera looks
+    # straight along the bar: scale its movement to the body's, and from an angle where it
+    # sits well to the side of the body, forward/back can't be measured
+    end_angled = None
+    bar_draw = None  # where to draw the bar's trail, when the measured track is rescaled
+    if bar is not None and bar.source == "bar end" and pose is not None and pose.detection_rate >= 0.5:
+        side_ = pose.visible_side()
+        carrier = carrier_point(spec, pose, side_)
+        torso_ = float(np.nanmedian(np.linalg.norm(pose.point(P.SIDE[side_]["shoulder"])
+                                                   - pose.point(P.SIDE[side_]["hip"]), axis=1)))
+        fit = B.end_vs_body(bar.raw[:, :2], carrier, torso_)
+        _log(f"  bar end vs {carrier_name(spec)}: moves x{fit['mag'] or float('nan'):.2f}, "
+             f"sits {fit['offset'] or float('nan'):.2f} torso to the side", verbose)
+        if fit["mag"] is not None and fit["mag"] > 1.1:
+            bar_draw = bar
+            bar = B.rescale(bar, fit["mag"], info.fps)
+            warnings.append(f"the end of the bar is nearer the camera than you, so it moves {fit['mag']:.1f}x "
+                            f"as far in the picture: its movement was scaled to match your {carrier_name(spec)}")
+        if fit["offset"] is not None and fit["offset"] > END_SIDE_MAX:
+            end_angled = fit["offset"]
 
     height_m = height_cm / 100 if height_cm else None
 
@@ -212,6 +260,11 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             if standing.sum() < 3:
                 standing[:max(3, rep_list[0].start)] = True
             scene = build_scene(pose, bar, info.fps, standing, height_m, facing, midfoot_px)
+    if end_angled is not None and scene.camera_ok == "good":
+        scene.camera_ok = "not side-on"
+        scene.notes.append(f"the end of the bar sits well to the side of you in the picture ({end_angled:.2f} torso): "
+                           "the camera isn't side-on, so forward/back numbers (bar vs mid-foot, drift) aren't "
+                           "scored. Film from straight side-on, level with the bar")
     warnings += rep_warn + scene.notes
     if off_bar_s >= 0.5:
         warnings.append(f"ignored {off_bar_s:.1f} s with the hands off the bar (getting on or off)")
@@ -220,7 +273,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
     rep_rows = [rep_metrics(r, spec, ser, scene, info.fps) for r in rep_list]
     # a barbell can't do a rep in under half a second or move over 2.5 m/s: that is the
     # tracker jumping between circles, not a rep
-    if spec.signal == "bar" and bar is not None and bar.source == "plate":
+    if spec.signal == "bar" and bar is not None and bar.source in ("plate", "bar end"):
         keep = []
         for r, row in zip(rep_list, rep_rows):
             seg = np.abs(ser.vy[r.start:r.end + 1])
@@ -266,7 +319,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             "bar_hit_rate": bar.hit_rate if bar else None,
             "plate_radius_px": bar.radius_px if bar else None,
             "camera_compensated": cam is not None,
-            "plate_picked": trusted and bar is not None and bar.source == "plate",
+            "plate_picked": trusted and bar is not None and bar.source in ("plate", "bar end"),
         },
         "scene": {"side": scene.side, "facing": "right" if scene.facing > 0 else "left",
                   "midfoot_x_px": scene.midfoot_x, "m_per_px": scene.m_per_px,
@@ -298,7 +351,8 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         from .overlay import render as render_video
         _log("rendering overlay...", verbose)
         result["overlay"] = render_video(info, os.path.join(out_dir, "overlay.mp4"), spec.name,
-                                         ser, rep_rows, pose_draw, scene.midfoot_x, speed_unit,
+                                         ser if bar_draw is None else dataclasses.replace(ser, x=bar_draw.x, y=bar_draw.y),
+                                         rep_rows, pose_draw, scene.midfoot_x, speed_unit,
                                          cam=cam)
     with open(os.path.join(out_dir, "result.json"), "w") as f:
         json.dump(result, f, indent=2, default=_json_default)

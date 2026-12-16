@@ -603,3 +603,69 @@ export class CameraTracker {
     return { max_shift_px: shift, zoom_range: smax / smin };
   }
 }
+
+// ---- following the end of the bar (an empty bar, or no plate in view) ----------------
+// (port of BarEndTracker in formcheck/bar.py.) The user taps the end of the bar (the sleeve
+// tip nearest the camera) in the first frame. It is followed by template matching against
+// two templates, the tapped one and the last good match (the sleeve changes look as the bar
+// tilts and moves), in a window around where it was heading. Sizes are fractions of the
+// frame's long side, so this matches the desktop version on bigger frames.
+const END_PATCH = 0.022, END_SEARCH = 3.0, END_MAX_SEARCH = 8.0, END_ACCEPT = 0.5, END_UPDATE = 0.7;
+
+export class BarEndTracker {
+  constructor(cv, x, y, w, h, n) {
+    Object.assign(this, { cv });
+    this.h = Math.max(6, Math.round(END_PATCH * Math.max(w, h)));
+    this.pos = [x, y]; this.vel = [0, 0]; this.misses = 0;
+    this.t0 = this.tl = null;
+    this.xs = new Float64Array(n).fill(NaN); this.ys = new Float64Array(n).fill(NaN);
+  }
+
+  patch(g, x, y) {
+    const h = this.h; x = Math.round(x); y = Math.round(y);
+    if (x - h < 0 || y - h < 0 || x + h + 1 > g.cols || y + h + 1 > g.rows) return null;
+    return g.roi(new this.cv.Rect(x - h, y - h, 2 * h + 1, 2 * h + 1)).clone();
+  }
+
+  // g: grayscale frame (CV_8U); records and returns [x, y, score] (NaN when not found)
+  step(i, g) {
+    const { cv, h } = this;
+    if (!this.t0) {
+      const x = Math.min(Math.max(this.pos[0], h), g.cols - h - 1), y = Math.min(Math.max(this.pos[1], h), g.rows - h - 1);
+      this.t0 = this.patch(g, x, y); this.tl = this.t0.clone();
+      this.pos = [x, y];
+      this.xs[i] = x; this.ys[i] = y;
+      return [x, y, 1];
+    }
+    const px = this.pos[0] + this.vel[0], py = this.pos[1] + this.vel[1];
+    const s = Math.round(h * Math.min(END_MAX_SEARCH, END_SEARCH * (1 + 0.5 * this.misses)));
+    const x0 = Math.max(0, Math.round(px) - s - h), y0 = Math.max(0, Math.round(py) - s - h);
+    const x1 = Math.min(g.cols, Math.round(px) + s + h + 1), y1 = Math.min(g.rows, Math.round(py) + s + h + 1);
+    let score = -1, at = null;
+    if (y1 - y0 > 2 * h + 1 && x1 - x0 > 2 * h + 1) {
+      const win = g.roi(new cv.Rect(x0, y0, x1 - x0, y1 - y0)), r = new cv.Mat();
+      for (const t of [this.t0, this.tl]) {
+        cv.matchTemplate(win, t, r, cv.TM_CCOEFF_NORMED);
+        const m = cv.minMaxLoc(r);
+        if (m.maxVal > score) { score = m.maxVal; at = [x0 + m.maxLoc.x + h, y0 + m.maxLoc.y + h]; }
+      }
+      win.delete(); r.delete();
+    }
+    if (!at || score < END_ACCEPT) {
+      this.misses++;
+      this.vel = [0.5 * this.vel[0], 0.5 * this.vel[1]];
+      return [NaN, NaN, Math.max(score, 0)];
+    }
+    const k = 1 + this.misses;
+    this.vel = [0.5 * (at[0] - this.pos[0]) / k, 0.5 * (at[1] - this.pos[1]) / k];
+    this.pos = at; this.misses = 0;
+    if (score >= END_UPDATE) {
+      const p = this.patch(g, at[0], at[1]);
+      if (p) { this.tl.delete(); this.tl = p; }
+    }
+    this.xs[i] = at[0]; this.ys[i] = at[1];
+    return [at[0], at[1], score];
+  }
+
+  finish() { if (this.t0) { this.t0.delete(); this.tl.delete(); this.t0 = this.tl = null; } }
+}

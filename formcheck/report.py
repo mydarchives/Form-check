@@ -119,6 +119,8 @@ def markdown(r: dict) -> str:
           + ".",
           ("- Bar vs mid-foot uses the near plate, which lines up with the body only in a true side "
            if tr['bar_source'] == "plate" else
+           "- Bar vs mid-foot uses the end of the bar, which lines up with the body only in a true side "
+           if tr['bar_source'] == "bar end" else
            f"- Bar vs mid-foot uses the {tr['bar_source']} in place of the bar, so it is approximate, "
            "and right only in a true side ")
           + "view; drift (change within a rep) holds up better than the absolute offset.",

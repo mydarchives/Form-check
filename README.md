@@ -87,6 +87,7 @@ Overrides, if auto-detection gets it wrong:
 
 | Flag | Use when |
 |---|---|
+| `--bar-end x,y` | empty bar or no plate in view: the end of the bar (sleeve tip nearest the camera) in the first frame, in px; it is followed through the video |
 | `--seed x,y` | the wrong circle was picked as the plate: the plate's centre in the first frame, in px (its size is found; `x,y,r` also works). The plate is then followed on its own, not kept near the hands |
 | `--plate-cm 35` | rarely needed: every full-size plate (45 lb / 20 kg, iron or bumper) is 45 cm across, and a plate that looks much smaller than the lifter is detected and distances fall back to body size |
 | `--height 5'10` or `--height-cm 178` | no plate is visible (pull-ups, dips): sets the scale from your height |
@@ -126,6 +127,14 @@ Overrides, if auto-detection gets it wrong:
    background). A plate you picked is followed on its own, not kept near the hands: from an
    angled camera the near plate can be well away from them, and a deadlift bar rests on the floor
    between reps. In the Python version, `--seed x,y` does the same.
+   **Empty bar, or no plate in view:** on that same step, tap the end of the bar (the sleeve tip
+   nearest the camera) instead (`--bar-end x,y` in the Python version). It is followed by
+   template matching, against the tapped patch and the last good match, in a window around where
+   it was heading. Unless the camera looks straight along the bar, its end is nearer the camera
+   than the body, so it looks bigger and moves further in the picture (1.75x on a squat filmed
+   from behind at an angle): its height is compared with the shoulders' (hands in other lifts)
+   and its movement scaled down to match. When it sits well to the side of the body (more than
+   0.35 torso lengths), the camera isn't side-on, and forward/back checks aren't scored.
 3. **Camera motion**: background corners (with the lifter and the plate masked out) are tracked
    frame to frame. A shift/rotation/zoom fit, with outliers thrown out, maps every frame onto
    frame 0, so a gimbal or handheld phone that follows the lifter doesn't hide the bar's movement
