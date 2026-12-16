@@ -5,6 +5,7 @@ import { exportFormat, exportVideo } from "./export.js";
 import { analyze } from "./pipeline.js";
 import { markdown, renderHTML } from "./report.js";
 import { loadVideo } from "./video.js";
+import { isNativeApp, shareFile } from "./native.js";
 
 const $ = (id) => document.getElementById(id);
 const BODY_ONLY = new Set(["pullup", "dip", "muscleup"]);
@@ -183,6 +184,16 @@ $("export").addEventListener("click", async () => {
     const url = URL.createObjectURL(blob);
     const out = $("exportOut");
     out.hidden = false;
+    if (isNativeApp()) {
+      // iPhone app: the share sheet's "Save Video" puts it in Photos
+      out.innerHTML = "";
+      const sv = document.createElement("button");
+      sv.textContent = `Save / Share video (${(blob.size / 1e6).toFixed(1)} MB)`;
+      sv.addEventListener("click", () => shareFile(blob, name).catch((e) => showError(e.message || String(e))));
+      out.appendChild(sv);
+      sv.click();
+      return;
+    }
     out.innerHTML = `<a class="btnlink" href="${url}" download="${name}">⬇ Download video (${(blob.size / 1e6).toFixed(1)} MB)</a>`;
     if (navigator.canShare && navigator.canShare({ files: [fileOut] })) {
       const sh = document.createElement("button");
@@ -207,6 +218,7 @@ $("slow").addEventListener("click", () => {
 });
 
 function download(name, text, type) {
+  if (isNativeApp()) { shareFile(new Blob([text], { type }), name).catch((e) => showError(e.message || String(e))); return; }
   const a = document.createElement("a");
   a.href = URL.createObjectURL(new Blob([text], { type }));
   a.download = name; a.click();

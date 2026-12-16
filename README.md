@@ -53,6 +53,11 @@ Checked against the Python version on a real 22 s gimbal-filmed squat set (3 rep
 Browser notes: iPhone/DJI `.mov` files are HEVC. Safari decodes them, but Chrome on Android or
 Windows may not; export as H.264 MP4 if the page reports that it can't decode the video.
 
+## iPhone app
+
+The same web app wrapped as a native iPhone app with Capacitor (`ios/`). Build and
+publishing steps: [IOS.md](IOS.md).
+
 ## Python setup
 
 ```bash

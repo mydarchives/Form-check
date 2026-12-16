@@ -1,0 +1,9 @@
+{
+  "appId": "com.formcheck.app",
+  "appName": "Form Check",
+  "webDir": "docs",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#0b0f14"
+  }
+}

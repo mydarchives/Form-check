@@ -5,3 +5,4 @@ __pycache__/
 models/*.task
 *.tmp.mp4
 sample_output/
+node_modules/
