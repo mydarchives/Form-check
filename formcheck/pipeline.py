@@ -14,7 +14,7 @@ from . import pose as P
 from .lifts import get_lift
 from .metrics import build_scene, build_series, rep_metrics, set_metrics
 from .reps import HANGING, on_bar_mask, segment
-from .scoring import main_fix, score_rep, confidence
+from .scoring import fix_list, main_fix, score_rep, confidence
 from .video import probe, read_frame
 
 MIN_ROM_M = 0.08
@@ -272,7 +272,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
                   "midfoot_x_px": scene.midfoot_x, "m_per_px": scene.m_per_px,
                   "scale_source": scene.scale_source, "camera_ratio": scene.camera_ratio,
                   "camera": scene.camera_ok},
-        "set": set_m, "main_fix": fix, "reps": rep_rows, "warnings": warnings,
+        "set": set_m, "main_fix": fix, "fixes": fix_list(rep_rows, spec.name), "reps": rep_rows, "warnings": warnings,
         "speed_unit": speed_unit,
     }
     scores = [r["score"] for r in rep_rows if r["score"] is not None]

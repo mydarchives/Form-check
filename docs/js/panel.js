@@ -21,7 +21,7 @@ const LIVE = {
 };
 export const liveAngles = (result) => LIVE[result.lift] || [];
 
-function phase(result, i) {
+export function phase(result, i) {
   const k = result.reps.findIndex((r) => i >= r.start && i <= r.end);
   if (k < 0) return { k, label: i < (result.reps[0]?.start ?? 0) ? "getting set" : "resting" };
   const r = result.reps[k], near = Math.abs(i - r.turn) <= Math.max(2, Math.round(0.1 * result.fps));
@@ -31,7 +31,7 @@ function phase(result, i) {
   return { k, label: i < r.turn ? "lifting" : "lowering" };
 }
 
-function wrap(ctx, text, maxW) {
+export function wrap(ctx, text, maxW) {
   const words = text.split(" "), lines = [];
   let cur = "";
   for (const w of words) {

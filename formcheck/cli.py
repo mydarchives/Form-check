@@ -8,6 +8,17 @@ from .lifts import LIFTS
 from .pipeline import analyze
 
 
+def _ft_in_to_cm(text):
+    """5'6, 5'6", 5-6, 5 6 or 5ft6in -> cm."""
+    if not text:
+        return None
+    import re
+    m = re.fullmatch(r"\s*(\d+)\s*(?:(?:'|ft|-|\s)\s*(\d+(?:\.\d+)?)?)?\s*(?:\"|in)?\s*", text)
+    if not m:
+        raise SystemExit(f"--height: can't read {text!r}; use feet and inches like 5'6")
+    return (int(m.group(1)) * 12 + float(m.group(2) or 0)) * 2.54
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="formcheck", description="Analyze a side-view lifting video.")
     p.add_argument("video")
@@ -16,6 +27,7 @@ def main(argv=None) -> int:
     p.add_argument("--unit", default="lb", choices=["lb", "kg"])
     p.add_argument("--reps", type=int, help="expected reps (helps ignore unracking/walkout)")
     p.add_argument("--height-cm", type=float, help="lifter height, for scale when no plate is visible")
+    p.add_argument("--height", help="lifter height in feet and inches, e.g. 5'6 or 5-6 (instead of --height-cm)")
     p.add_argument("--plate-cm", type=float, default=45.0, help="plate diameter (default 45)")
     p.add_argument("--facing", choices=["left", "right"], help="override auto-detected facing")
     p.add_argument("--midfoot-px", type=float, help="override auto-detected mid-foot x (px)")
@@ -33,7 +45,7 @@ def main(argv=None) -> int:
     seed = tuple(float(v) for v in a.seed.split(",")) if a.seed else None
     try:
         r = analyze(a.video, a.lift, weight=a.weight, unit=a.unit, reps=a.reps,
-                    height_cm=a.height_cm, facing=a.facing, midfoot_px=a.midfoot_px, seed=seed,
+                    height_cm=a.height_cm if a.height_cm else _ft_in_to_cm(a.height), facing=a.facing, midfoot_px=a.midfoot_px, seed=seed,
                     plate_cm=a.plate_cm, out_dir=a.out, use_pose=not a.no_pose,
                     render=not a.no_video, stabilize=not a.no_stabilize, history_csv=a.history, session_date=a.date,
                     verbose=not a.quiet)

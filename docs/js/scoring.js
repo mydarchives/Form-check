@@ -1,3 +1,4 @@
+import { tipFor } from "./tips.js";
 // Score each rep (port of formcheck/scoring.py).
 // Partial credit: 1 at target, 0.5 at the borderline line, 0 once as far past borderline
 // as borderline is from target, linear between. Weighted checks; horizontal checks count
@@ -43,6 +44,23 @@ export function scoreRep(lift, metrics, hFactor = 1) {
   const missing = checks.filter((c) => c.points === null).map((c) => c.label);
   return { score, checks, coverage, confidence: score === null ? null : confidence(coverage),
            measured, n_checks: checks.length, missing };
+}
+
+// Every check that cost points, worst first (at most `max`), with how to fix it and the
+// reps it showed up in (1-based).
+export function fixList(reps, lift, max = 3) {
+  const lost = {}, first = {}, where = {};
+  reps.forEach((r, n) => {
+    for (const c of r.checks) {
+      if (c.points === null) continue;
+      lost[c.key] = (lost[c.key] || 0) + c.weight * (1 - c.points);
+      if (!first[c.key]) first[c.key] = c;
+      if (c.status === "fix" || c.status === "borderline") (where[c.key] = where[c.key] || []).push(n + 1);
+    }
+  });
+  return Object.keys(lost).filter((k) => lost[k] > 1e-9 && where[k])
+    .sort((a, b) => lost[b] - lost[a]).slice(0, max)
+    .map((k) => ({ key: k, label: first[k].label, cue: first[k].cue, reps: where[k], ...(tipFor(lift, k) || {}) }));
 }
 
 export function mainFix(reps) {

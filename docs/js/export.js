@@ -1,10 +1,10 @@
 // Export the annotated video: plays the clip once and records video + annotations +
 // live panel into one file with MediaRecorder (MP4 where the browser supports it,
 // e.g. Safari and recent Chrome; WebM otherwise).
-import { drawAnnotations, fit, frameIndex } from "./overlay.js";
-import { Panel } from "./panel.js";
+import { frameIndex } from "./overlay.js";
+import { Story, STORY_W, STORY_H } from "./story.js";
 
-const even = (v) => Math.round(v / 2) * 2;
+const SUMMARY_S = 4;  // closing card with the set summary and how to fix
 
 export function exportFormat() {
   if (typeof MediaRecorder === "undefined" || !HTMLCanvasElement.prototype.captureStream) return null;
@@ -16,30 +16,12 @@ export function exportFormat() {
 export async function exportVideo(video, result, onProgress = () => {}) {
   const fmt = exportFormat();
   if (!fmt) throw new Error("This browser can't record video (MediaRecorder is not available).");
-  const vw = video.videoWidth, vh = video.videoHeight;
-  const outH = even(Math.min(1280, vh));
-  const vidW = even((outH * vw) / vh);
-  const panelW = even(Math.min(outH * 0.56, Math.max(480, vidW * 0.8)));
-  const W = vidW + panelW, H = outH;
+  const W = STORY_W, H = STORY_H;
   const canvas = document.createElement("canvas");
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext("2d");
-  const panel = new Panel(result);
-  const { s, ox, oy } = fit(result.w, result.h, vidW, H);
-
-  const drawFrame = () => {
-    const i = frameIndex(result, video.currentTime);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = "#000"; ctx.fillRect(0, 0, vidW, H);
-    ctx.drawImage(video, 0, 0, vidW, H);
-    ctx.setTransform(s, 0, 0, s, ox, oy);
-    drawAnnotations(ctx, result, i, 1.4 / s);
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    panel.draw(ctx, i, vidW, 0, panelW, H);
-    // small credit line
-    ctx.fillStyle = "rgba(255,255,255,0.55)"; ctx.font = `600 ${Math.round(H / 64)}px system-ui, sans-serif`;
-    ctx.textAlign = "left"; ctx.fillText("Form Check", 14, H - 16);
-  };
+  const story = new Story(result, video);
+  const drawFrame = () => story.draw(ctx, frameIndex(result, video.currentTime));
 
   // go to the start and draw the first frame before recording
   video.pause();
@@ -58,7 +40,7 @@ export async function exportVideo(video, result, onProgress = () => {}) {
   const loop = () => {
     if (!active) return;
     drawFrame();
-    onProgress(video.currentTime / video.duration);
+    onProgress(0.97 * video.currentTime / video.duration);
     if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(loop); else requestAnimationFrame(loop);
   };
   const ended = new Promise((res) => video.addEventListener("ended", res, { once: true }));
@@ -91,6 +73,18 @@ export async function exportVideo(video, result, onProgress = () => {}) {
     clearInterval(watchdog);
     if (canPause && rec.state === "paused") rec.resume();
     drawFrame();
+    await new Promise((r) => setTimeout(r, 300));
+    // closing card, drawn for a few seconds so the recorder captures it
+    const t0 = performance.now();
+    await new Promise((res) => {
+      const tick = () => {
+        const t = (performance.now() - t0) / 1000;
+        story.drawSummary(ctx, t / 0.4);
+        onProgress(Math.min(0.999, 0.97 + 0.03 * t / SUMMARY_S));
+        if (t < SUMMARY_S) requestAnimationFrame(tick); else res();
+      };
+      tick();
+    });
     await new Promise((r) => setTimeout(r, 300)); // let the last frames reach the recorder
   } finally {
     clearInterval(watchdog);

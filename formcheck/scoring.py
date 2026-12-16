@@ -72,6 +72,26 @@ def score_rep(lift: LiftSpec, metrics: dict, horizontal_factor: float = 1.0) -> 
             "measured": measured, "n_checks": len(results), "missing": missing}
 
 
+def fix_list(scored_reps: list[dict], lift: str, max_n: int = 3) -> list[dict]:
+    """Every check that cost points, worst first (at most max_n), with how to fix it and
+    the reps it showed up in (1-based)."""
+    from .tips import tip_for
+    lost: dict[str, float] = {}
+    first: dict[str, dict] = {}
+    where: dict[str, list[int]] = {}
+    for n, r in enumerate(scored_reps):
+        for c in r["checks"]:
+            if c["points"] is None:
+                continue
+            lost[c["key"]] = lost.get(c["key"], 0) + c["weight"] * (1 - c["points"])
+            first.setdefault(c["key"], c)
+            if c["status"] in ("fix", "borderline"):
+                where.setdefault(c["key"], []).append(n + 1)
+    keys = sorted((k for k in lost if lost[k] > 1e-9 and k in where), key=lambda k: -lost[k])[:max_n]
+    return [{"key": k, "label": first[k]["label"], "cue": first[k]["cue"], "reps": where[k],
+             **(tip_for(lift, k) or {})} for k in keys]
+
+
 def main_fix(scored_reps: list[dict]) -> dict | None:
     """The check that cost the most weighted points across the set (ties -> earlier)."""
     lost: dict[str, float] = {}

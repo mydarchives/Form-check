@@ -13,7 +13,7 @@ h3 small { color: var(--muted); font-weight: 400; }
 .file { display: block; border: 2px dashed var(--line); border-radius: 12px; padding: 18px; text-align: center; cursor: pointer; font-weight: 600; }
 .file:hover { border-color: var(--accent); }
 .file input { display: none; }
-.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; margin: 14px 0 6px; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; margin: 14px 0 6px; }
 label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--muted); }
 input, select { font: inherit; color: var(--text); background: #0e141b; border: 1px solid var(--line); border-radius: 9px; padding: 10px; }
 button { font: inherit; font-weight: 700; width: 100%; margin-top: 12px; padding: 14px; border: 0; border-radius: 11px; background: var(--accent); color: #111; cursor: pointer; }
@@ -56,7 +56,7 @@ details ul { font-size: 14px; color: var(--muted); padding-left: 20px; }
 .empty { color: var(--muted); font-size: 14px; }
 footer { color: var(--muted); font-size: 13px; padding-bottom: 40px; }
 footer a { color: var(--text); }
-@media (max-width: 420px) { .grid { grid-template-columns: 1fr 1fr; } .card .big { font-size: 24px; } }
+@media (max-width: 420px) { .grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); } .card .big { font-size: 24px; } }
 
 .stage { display: grid; gap: 12px; }
 .panelwrap { border-radius: 14px; overflow: hidden; border: 1px solid var(--line); background: #10161e; }
@@ -66,3 +66,9 @@ footer a { color: var(--text); }
 .btnlink { display: block; text-align: center; padding: 12px; border-radius: 11px; background: #1f2937; color: var(--text); font-weight: 700; text-decoration: none; }
 .hint { color: var(--muted); font-size: 13px; margin: 0; }
 .fix.na { border-color: #94a3b8; background: #151b23; }
+ol.fixes { padding-left: 20px; }
+ol.fixes li { margin: 0 0 14px; line-height: 1.45; }
+ol.fixes .tip { margin-top: 6px; padding: 8px 10px; background: #151b23; border-radius: 8px; font-size: 0.95em; }
+.ftin { display: flex; align-items: center; gap: 6px; }
+.ftin input { flex: 1; min-width: 0; width: 100%; }
+.ftin span { color: var(--muted); }

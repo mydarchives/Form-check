@@ -63,6 +63,17 @@ def markdown(r: dict) -> str:
             L.append(f"| {c['label']} | " + " | ".join(cells) + " |")
         L.append("")
 
+    if r.get("fixes"):
+        L += ["## How to fix", ""]
+        for n, fx in enumerate(r["fixes"], 1):
+            reps = ", ".join(str(k) for k in fx["reps"])
+            L.append(f"**{n}. {fx['label']}** (rep{'s' if len(fx['reps']) > 1 else ''} {reps}): {fx['cue']}  ")
+            if fx.get("how"):
+                L.append(f"- How: {fx['how']}")
+            if fx.get("drill"):
+                L.append(f"- Drill: {fx['drill']}")
+            L.append("")
+
     vh = r.get("vs_history")
     if vh:
         tag = "same weight" if vh["same_weight"] else f"at {vh['weight']}"

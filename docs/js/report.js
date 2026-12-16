@@ -48,6 +48,15 @@ export function renderHTML(r, vsHistory) {
     });
     h += `</table></div>`;
   }
+  if (r.fixes && r.fixes.length) {
+    h += `<h3>How to fix</h3><ol class="fixes">`;
+    for (const fx of r.fixes) {
+      h += `<li><b>${esc(fx.label)}</b> <span class="na">(rep${fx.reps.length > 1 ? "s" : ""} ${fx.reps.join(", ")})</span><br>${esc(fx.cue)}`
+        + (fx.how ? `<div class="tip"><b>How:</b> ${esc(fx.how)}</div>` : "")
+        + (fx.drill ? `<div class="tip"><b>Drill:</b> ${esc(fx.drill)}</div>` : "") + `</li>`;
+    }
+    h += `</ol>`;
+  }
   if (vsHistory) {
     const tag = vsHistory.same_weight ? "same weight" : `at ${vsHistory.weight} ${vsHistory.unit}`;
     h += `<h3>Compared with ${vsHistory.date} (${tag})</h3><ul>`;
@@ -85,6 +94,15 @@ export function markdown(r, vsHistory) {
       const cc = x.checks[ci];
       return cc.status === "n/a" ? "not seen" : `${MARK[cc.status]} ${fmtValue(cc.value, cc.unit)}`;
     }).join(" | ")} |`));
+  }
+  if (r.fixes && r.fixes.length) {
+    L.push("", "## How to fix", "");
+    r.fixes.forEach((fx, n) => {
+      L.push(`**${n + 1}. ${fx.label}** (rep${fx.reps.length > 1 ? "s" : ""} ${fx.reps.join(", ")}): ${fx.cue}  `);
+      if (fx.how) L.push(`- How: ${fx.how}`);
+      if (fx.drill) L.push(`- Drill: ${fx.drill}`);
+      L.push("");
+    });
   }
   if (vsHistory) {
     L.push("", `## Compared with ${vsHistory.date}`, "");

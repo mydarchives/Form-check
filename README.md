@@ -9,8 +9,11 @@ There are two versions of the same method:
 - **Web app** (`docs/`): JavaScript, MediaPipe and OpenCV.js running on the device. While the
   video plays you get the skeleton and bar path on top, plus a live panel: a bar-travel chart with
   a playhead, live speed and phase, joint angles matched to numbered markers on the body, and each
-  rep's checks and coaching cue as it finishes. **Export video** records all of it into one
-  MP4 (WebM on browsers that can't record MP4) to save or share. History is kept in the browser.
+  rep's checks and coaching cue as it finishes. The report ends with **How to fix**: the top
+  faults, each with a technique tip and a drill. **Export video** records a phone-format (9:16,
+  1080x1920) video to save or share: the live panel on top, the video zoomed in on the lifter
+  below, a coach tip after each rep and a closing summary card with the fixes. MP4 (WebM on
+  browsers that can't record MP4). History is kept in the browser.
 - **Python package** (`formcheck/`): command-line version and the reference implementation. The web
   app's numbers are checked against it.
 
@@ -81,7 +84,7 @@ Overrides, if auto-detection gets it wrong:
 |---|---|
 | `--seed x,y` | the wrong circle was picked as the plate: the plate's centre in the first frame, in px (its size is found; `x,y,r` also works). The plate is then followed on its own, not kept near the hands |
 | `--plate-cm 35` | rarely needed: every full-size plate (45 lb / 20 kg, iron or bumper) is 45 cm across, and a plate that looks much smaller than the lifter is detected and distances fall back to body size |
-| `--height-cm 180` | no plate is visible (pull-ups, dips): sets the scale from your height |
+| `--height 5'10` or `--height-cm 178` | no plate is visible (pull-ups, dips): sets the scale from your height |
 | `--facing left/right`, `--midfoot-px` | the facing direction or mid-foot is wrong |
 | `--reps N` | unracking/walkout gets counted as a rep |
 

@@ -8,12 +8,40 @@ import { loadVideo } from "./video.js";
 
 const $ = (id) => document.getElementById(id);
 const BODY_ONLY = new Set(["pullup", "dip", "muscleup"]);
+
+// height in feet + inches with lb, centimetres with kg
+function showHeightUnit() {
+  const us = $("unit").value === "lb";
+  document.querySelectorAll(".hunit-us").forEach((el) => { el.style.display = us ? "" : "none"; });
+  document.querySelectorAll(".hunit-metric").forEach((el) => { el.style.display = us ? "none" : ""; });
+}
+function heightCm() {
+  const n = (id) => { const v = parseFloat($(id).value); return Number.isFinite(v) ? v : null; };
+  if ($("unit").value !== "lb") return n("height");
+  const ft = n("heightFt"), inch = n("heightIn");
+  if (ft == null && inch == null) return null;
+  const cm = ((ft || 0) * 12 + (inch || 0)) * 2.54;
+  return cm >= 100 && cm <= 240 ? cm : null;
+}
 let file = null, overlay = null, last = null, lastCompare = null;
 
 function updateBodyOnly() {
   document.querySelectorAll(".bodyonly").forEach((el) => { el.style.display = BODY_ONLY.has($("lift").value) ? "" : "none"; });
 }
 $("lift").addEventListener("change", updateBodyOnly);
+$("unit").addEventListener("change", () => {
+  // carry an entered height over to the other unit
+  const us = $("unit").value === "lb";
+  if (us) {
+    const cm = parseFloat($("height").value);
+    if (Number.isFinite(cm)) { const t = Math.round(cm / 2.54); $("heightFt").value = Math.floor(t / 12); $("heightIn").value = t % 12; }
+  } else {
+    const ft = parseFloat($("heightFt").value), inch = parseFloat($("heightIn").value) || 0;
+    if (Number.isFinite(ft)) $("height").value = Math.round((ft * 12 + inch) * 2.54);
+  }
+  showHeightUnit();
+});
+showHeightUnit();
 updateBodyOnly();
 
 $("file").addEventListener("change", (e) => {
@@ -95,7 +123,7 @@ $("go").addEventListener("click", async () => {
     await Promise.race([loadVideo(video, file), stalled]);
     const opts = {
       lift: $("lift").value, reps: num("reps"), weight: num("weight"), unit: $("unit").value,
-      heightCm: BODY_ONLY.has($("lift").value) ? num("height") : null, plateCm: 45,
+      heightCm: BODY_ONLY.has($("lift").value) ? heightCm() : null, plateCm: 45,
       fileName: file.name, fps: num("detail") || 30,
       confirmPlate: async (q) => {
         if (run !== runId) return {};

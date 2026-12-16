@@ -3,7 +3,7 @@ import { getLift } from "./lifts.js";
 import { buildScene, buildSeries, detectionRate, point, repMetrics, setMetrics, SIDE, visibleSide } from "./metrics.js";
 import { createPose, createSearch, detect, detectEveryone, lifterStrip } from "./pose.js";
 import { HANGING, onBarMask, segment } from "./reps.js";
-import { mainFix, scoreRep, confidence } from "./scoring.js";
+import { fixList, mainFix, scoreRep, confidence } from "./scoring.js";
 import { fillGaps, isFin, medianFilterFinite, nanMedian, smooth } from "./signals.js";
 import { BAR_LINE_LIFTS, blurred, CameraTracker, findSeed, findSeedOnBar, gradMag, makeGray, PlateTracker, relocate, tapSeed } from "./tracker.js";
 import { FrameGrabber } from "./video.js";
@@ -366,7 +366,7 @@ export async function analyze(video, opts, progress = () => {}) {
     scene: { side: scene.side, facing: scene.facing > 0 ? "right" : "left", midfoot_x_px: scene.midfoot_x,
              m_per_px: scene.m_per_px, scale_source: scene.scale_source, camera_ratio: scene.camera_ratio,
              camera: scene.camera_ok },
-    set, main_fix: mainFix(rows), reps: rows, warnings,
+    set, main_fix: mainFix(rows), fixes: fixList(rows, lift.name), reps: rows, warnings,
     speed_unit: scene.m_per_px ? "m/s" : "px/s",
     // per-frame data for the overlay (not saved to history)
     _overlay: { poseDraw, x: ser.x, y: ser.y, vy: ser.vy, toRef: camUsed ? camUsed.toRef : null, midfoot: scene.midfoot_x,
