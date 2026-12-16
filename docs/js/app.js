@@ -40,6 +40,8 @@ $("unit").addEventListener("change", () => {
     if (Number.isFinite(ft)) $("height").value = Math.round((ft * 12 + inch) * 2.54);
   }
   showHeightUnit();
+try { const l = localStorage.getItem("fc-layout"); if (l) $("layout").value = l; } catch {}
+$("layout").addEventListener("change", () => { try { localStorage.setItem("fc-layout", $("layout").value); } catch {} });
 });
 showHeightUnit();
 updateBodyOnly();
@@ -174,7 +176,7 @@ $("export").addEventListener("click", async () => {
   btn.disabled = true;
   const rate = video.playbackRate;
   try {
-    const { blob, ext } = await exportVideo(video, last, (f) => { btn.textContent = `Recording… ${Math.round(f * 100)}% · keep this screen open`; });
+    const { blob, ext } = await exportVideo(video, last, (f) => { btn.textContent = `Recording… ${Math.round(f * 100)}% · keep this screen open`; }, $("layout").value);
     const name = `${last.lift}-formcheck-${new Date().toISOString().slice(0, 10)}.${ext}`;
     const fileOut = new File([blob], name, { type: blob.type });
     window.__lastExport = { size: blob.size, type: blob.type, name };

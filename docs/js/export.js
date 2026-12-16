@@ -13,14 +13,14 @@ export function exportFormat() {
   return mime ? { mime, ext: mime.startsWith("video/mp4") ? "mp4" : "webm" } : null;
 }
 
-export async function exportVideo(video, result, onProgress = () => {}) {
+export async function exportVideo(video, result, onProgress = () => {}, layout = "side") {
   const fmt = exportFormat();
   if (!fmt) throw new Error("This browser can't record video (MediaRecorder is not available).");
   const W = STORY_W, H = STORY_H;
   const canvas = document.createElement("canvas");
   canvas.width = W; canvas.height = H;
   const ctx = canvas.getContext("2d");
-  const story = new Story(result, video);
+  const story = new Story(result, video, layout);
   const drawFrame = () => story.draw(ctx, frameIndex(result, video.currentTime));
 
   // go to the start and draw the first frame before recording

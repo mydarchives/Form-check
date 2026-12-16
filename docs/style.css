@@ -73,3 +73,4 @@ ol.fixes .tip { margin-top: 6px; padding: 8px 10px; background: #151b23; border-
 .ftin input { flex: 1; min-width: 0; width: 100%; }
 .ftin span { color: var(--muted); }
 details.means { margin-top: 10px; } details.means li { margin: 4px 0; }
+label.layout { margin-top: 12px; }

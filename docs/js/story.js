@@ -41,8 +41,9 @@ function ring(ctx, cx, cy, r, score, label) {
 }
 
 export class Story {
-  constructor(result, video) {
-    this.r = result; this.video = video;
+  // layout: "side" = video on the left, live stats on the right; "stack" = stats on top
+  constructor(result, video, layout = "side") {
+    this.r = result; this.video = video; this.layout = layout;
     const o = result._overlay, k = o.mPerPx || 1;
     const ys = Array.from(o.y).filter(fin).sort((a, b) => a - b);
     const base = o.rest === "top" ? ys[Math.floor(0.03 * (ys.length - 1))] : ys[Math.floor(0.97 * (ys.length - 1))];
@@ -51,6 +52,9 @@ export class Story {
     this.maxSpeed = Math.max(0.3, ...Array.from(o.vy).filter(fin).map(Math.abs));
     // live panel height (fits the checks list); the video fills the rest
     this.panelH = (216 + 14 * getLift(result.lift).checks.length) * U;
+    this.vid = layout === "side"
+      ? { x: 12 * U, y: 98 * U, w: 196 * U, h: STORY_H - 110 * U }
+      : { x: 0, y: this.panelH, w: STORY_W, h: STORY_H - this.panelH };
     this.crop = this.lifterBox();
     this.blur = document.createElement("canvas");  // tiny copy of the frame, upscaled = blurred backdrop
     this.blur.width = 27; this.blur.height = 48;
@@ -61,7 +65,7 @@ export class Story {
   lifterBox() {
     const r = this.r, o = r._overlay, P = o.poseDraw, W = r.w, H = r.h;
     const xs = [], ys = [];
-    if (P) for (let i = 0; i < P.n; i += 2) for (let j = 11; j < 33; j++) {
+    if (P) for (let i = 0; i < P.n; i += 2) for (let j = 0; j < 33; j++) {
       const x = P.xy[i * 66 + 2 * j], y = P.xy[i * 66 + 2 * j + 1];
       if (fin(x) && fin(y)) { xs.push(x); ys.push(y); }
     }
@@ -70,8 +74,8 @@ export class Story {
     if (!fin(x0) || !fin(y0)) return { x: 0, y: 0, w: W, h: H };
     const plate = r.tracking.plate_radius_px || 0;
     const mx = Math.max(0.18 * (x1 - x0), plate * 1.1, 0.04 * W), my = Math.max(0.12 * (y1 - y0), plate * 1.1, 0.04 * H);
-    x0 -= mx; x1 += mx; y0 -= my * 1.3; y1 += my;  // a little more room above the head / bar
-    const aspect = STORY_W / (STORY_H - this.panelH);
+    x0 -= mx; x1 += mx; y0 -= my * 1.5; y1 += my;  // a little more room above the head / bar
+    const aspect = this.vid.w / this.vid.h;
     let w = x1 - x0, h = y1 - y0;
     if (w / h < aspect) w = h * aspect; else h = w / aspect;
     w = Math.min(w, W); h = Math.min(h, H);
@@ -85,20 +89,24 @@ export class Story {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = BG; ctx.fillRect(0, 0, W, H);
     this.drawVideo(ctx, i);
-    this.drawPanel(ctx, i);
-    this.drawTip(ctx, i);
+    if (this.layout === "side") { this.drawSide(ctx, i); } else { this.drawPanel(ctx, i); this.drawTip(ctx, i); }
     ctx.fillStyle = "rgba(255,255,255,0.5)"; ctx.font = F(700, 8); ctx.textAlign = "right";
     ctx.fillText("FORM CHECK", W - 10 * U, H - 9 * U); ctx.textAlign = "left";
   }
 
   drawVideo(ctx, i) {
-    const r = this.r, v = this.video, c = this.crop, top = this.panelH, bh = STORY_H - this.panelH;
-    const s = Math.min(STORY_W / c.w, bh / c.h);
-    const dw = c.w * s, dh = c.h * s, dx = (STORY_W - dw) / 2, dy = top + (bh - dh) / 2;
+    const r = this.r, v = this.video, c = this.crop, side = this.layout === "side";
+    const { x: bx, y: by, w: bw, h: bhh } = this.vid;
+    const s = Math.min(bw / c.w, bhh / c.h);
+    const dw = c.w * s, dh = c.h * s, dx = bx + (bw - dw) / 2, dy = by + (bhh - dh) / 2;
     const k = v.videoWidth / r.w;
     ctx.save();
-    ctx.beginPath(); ctx.rect(0, top, STORY_W, bh); ctx.clip();
-    if (dw < STORY_W - 2 || dh < bh - 2) {
+    ctx.beginPath();
+    // side layout: the video sits in a rounded frame, as tall as the lifter needs, centred
+    if (side) rrect(ctx, dx, dy, dw, dh, 14 * U); else ctx.rect(bx, by, bw, bhh);
+    ctx.clip();
+    const top = by, bh = bhh;
+    if (!side && (dw < STORY_W - 2 || dh < bh - 2)) {
       // fill the sides with a dimmed, blurred copy of the frame
       const b = this.blur, bc = b.getContext("2d");
       bc.drawImage(v, c.x * k, c.y * k, c.w * k, c.h * k, 0, 0, b.width, b.height);
@@ -112,10 +120,152 @@ export class Story {
     drawAnnotations(ctx, r, i, 1.6 / s);
     ctx.restore();
     ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (side) return;
     // soft fade from the panel into the video
     const g = ctx.createLinearGradient(0, top, 0, top + 18 * U);
     g.addColorStop(0, "rgba(11,15,20,0.9)"); g.addColorStop(1, "rgba(11,15,20,0)");
     ctx.fillStyle = g; ctx.fillRect(0, top, STORY_W, 18 * U);
+  }
+
+  // travel chart with rep shading, speed strip and playhead, in the box x, y, w, h
+  drawChart(ctx, x, y, w, h, i, k) {
+    const r = this.r, o = r._overlay, N = r.frames, spH = Math.min(14 * U, h * 0.22), chH = h - spH - 4 * U;
+    const px = (j) => x + (j / Math.max(1, N - 1)) * w;
+    r.reps.forEach((rep, j) => {
+      ctx.fillStyle = j === k ? "rgba(250,204,21,0.16)" : "rgba(148,163,184,0.07)";
+      ctx.fillRect(px(rep.start), y, px(rep.end) - px(rep.start), h);
+    });
+    const ty = (v) => y + 4 * U + (v / this.maxTravel) * (chH - 8 * U);
+    const line = (from, to, col, width) => {
+      ctx.strokeStyle = col; ctx.lineWidth = width * U; ctx.lineJoin = "round"; ctx.beginPath();
+      let st = false;
+      for (let j = from; j <= to; j++) {
+        const v = this.travel[j]; if (!fin(v)) { st = false; continue; }
+        if (!st) { ctx.moveTo(px(j), ty(v)); st = true; } else ctx.lineTo(px(j), ty(v));
+      }
+      ctx.stroke();
+    };
+    line(0, N - 1, "rgba(34,211,238,0.28)", 1.2);
+    line(0, i, CYAN, 2);
+    const mid = y + chH + 2 * U + spH / 2;
+    for (let j = 0; j <= i; j += Math.max(1, Math.round(N / 120))) {
+      const v = o.vy[j]; if (!fin(v)) continue;
+      const hgt = (Math.abs(v) / this.maxSpeed) * (spH / 2);
+      ctx.fillStyle = v >= 0 ? CYAN : PINK;
+      ctx.fillRect(px(j), v >= 0 ? mid - hgt : mid, Math.max(1, w / 120), hgt);
+    }
+    ctx.strokeStyle = TEXT; ctx.lineWidth = 1.2 * U;
+    ctx.beginPath(); ctx.moveTo(px(i), y); ctx.lineTo(px(i), y + h); ctx.stroke();
+    if (fin(this.travel[i])) { ctx.fillStyle = TEXT; ctx.beginPath(); ctx.arc(px(i), ty(this.travel[i]), 3 * U, 0, 7); ctx.fill(); }
+  }
+
+  // side layout: header across the top, video on the left, live stats in a column on the right
+  drawSide(ctx, i) {
+    const r = this.r, o = r._overlay, W = STORY_W, pad = 14 * U;
+    const { k, label } = phase(r, i);
+    // header
+    ctx.fillStyle = TEXT; ctx.font = F(900, 22); ctx.fillText(r.liftLabel.toUpperCase(), pad, 32 * U);
+    ctx.fillStyle = MUTED; ctx.font = F(600, 11.5);
+    ctx.fillText(`${r.weight ? `${r.weight} ${r.unit} · ` : ""}${k >= 0 ? `rep ${k + 1} of ${r.reps.length}` : `${r.reps.length} rep${r.reps.length === 1 ? "" : "s"}`} · ${label}`, pad, 49 * U);
+    ring(ctx, W - pad - 24 * U, 36 * U, 21 * U, r.set.mean_score, "SET SCORE");
+    const n = r.reps.length, gap = 6 * U, pw = Math.min(58 * U, (W - 2 * pad - 62 * U - gap * (n - 1)) / Math.max(1, n));
+    r.reps.forEach((rep, j) => {
+      const x = pad + j * (pw + gap), y = 62 * U, done = i >= rep.end, cur = j === k;
+      rrect(ctx, x, y, pw, 22 * U, 11 * U);
+      ctx.fillStyle = cur ? "rgba(250,204,21,0.15)" : CARD; ctx.fill();
+      ctx.lineWidth = (cur ? 2 : 1) * U; ctx.strokeStyle = cur ? ACCENT : LINE; ctx.stroke();
+      ctx.fillStyle = MUTED; ctx.font = F(700, 9); ctx.fillText(`R${j + 1}`, x + 8 * U, y + 14.5 * U);
+      ctx.textAlign = "right"; ctx.fillStyle = done ? scoreColor(rep.score) : MUTED; ctx.font = F(900, 12);
+      ctx.fillText(done ? (rep.score ?? "–") : "…", x + pw - 8 * U, y + 15 * U); ctx.textAlign = "left";
+    });
+
+    // right column
+    const x = this.vid.x + this.vid.w + 12 * U, cw = W - pad - x;
+    let y = 104 * U;
+    // speed now
+    const v = o.vy[i], moving = fin(v) && Math.abs(v) > 0.12;
+    ctx.fillStyle = MUTED; ctx.font = F(700, 8.5); ctx.fillText("SPEED NOW", x, y);
+    ctx.fillStyle = TEXT; ctx.font = F(900, 26);
+    const vs = fin(v) ? Math.abs(v).toFixed(2) : "0.00";
+    ctx.fillText(vs, x, y + 27 * U);
+    const vw = ctx.measureText(vs).width;
+    ctx.fillStyle = MUTED; ctx.font = F(700, 9); ctx.fillText(r.speed_unit, x + vw + 3 * U, y + 27 * U);
+    ctx.fillStyle = !moving ? MUTED : v > 0 ? CYAN : PINK; ctx.font = F(800, 9);
+    ctx.textAlign = "right"; ctx.fillText(!moving ? "■ still" : v > 0 ? "▲ up" : "▼ down", x + cw, y); ctx.textAlign = "left";
+    y += 44 * U;
+    // live angles
+    liveAngles(r).slice(0, 3).forEach(([lab, key], j) => {
+      const hidden = o.legsHidden && o.legsHidden[i] && ["knee", "hip", "lean"].includes(key);
+      const val = o.angles && o.angles[key] ? o.angles[key][i] : NaN;
+      ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(x + 6 * U, y - 3.5 * U, 6 * U, 0, 7); ctx.fill();
+      ctx.fillStyle = "#111"; ctx.font = F(900, 8); ctx.textAlign = "center"; ctx.fillText(String(j + 1), x + 6 * U, y - 0.6 * U);
+      ctx.textAlign = "left"; ctx.fillStyle = TEXT; ctx.font = F(600, 11); ctx.fillText(lab, x + 16 * U, y);
+      ctx.textAlign = "right"; ctx.fillStyle = hidden || !fin(val) ? MUTED : ACCENT; ctx.font = F(900, 13);
+      ctx.fillText(hidden ? "hidden" : fin(val) ? `${Math.round(val)}°` : "–", x + cw, y); ctx.textAlign = "left";
+      y += 17 * U;
+    });
+    y += 4 * U;
+    // chart card
+    rrect(ctx, x - 6 * U, y, cw + 12 * U, 84 * U, 10 * U); ctx.fillStyle = CARD; ctx.fill();
+    ctx.fillStyle = MUTED; ctx.font = F(700, 8);
+    ctx.fillText(getLift(r.lift).signal === "bar" ? "BAR TRAVEL" : "BODY TRAVEL", x, y + 12 * U);
+    ctx.textAlign = "right"; ctx.font = F(600, 7.5); ctx.fillText(`${Math.round(this.maxTravel)} cm`, x + cw, y + 12 * U); ctx.textAlign = "left";
+    this.drawChart(ctx, x, y + 18 * U, cw, 60 * U, i, k);
+    y += 98 * U;
+
+    // checks: label, then goal and result
+    const done = r.reps.filter((rep) => i >= rep.end).length, show = k >= 0 ? k : done - 1;
+    const rep = show >= 0 ? r.reps[show] : null, finished = rep && i >= rep.end;
+    ctx.fillStyle = MUTED; ctx.font = F(700, 8.5);
+    ctx.fillText(rep ? `REP ${show + 1} · ${!finished ? "MEASURING…" : rep.score == null ? "NOT SCORED" : `SCORE ${rep.score}`}` : "CHECKS", x, y);
+    y += 14 * U;
+    for (const c of rep ? rep.checks : getLift(r.lift).checks) {
+      const [mark, col] = finished ? STATUS[c.status] : ["·", MUTED];
+      ctx.font = F(650, 10);
+      const lines = wrap(ctx, c.label, cw - 14 * U).slice(0, 2);
+      ctx.fillStyle = col; ctx.font = F(900, 10.5); ctx.fillText(mark, x, y);
+      ctx.fillStyle = finished ? TEXT : MUTED; ctx.font = F(650, 10);
+      lines.forEach((ln, j) => ctx.fillText(ln, x + 13 * U, y + j * 12 * U));
+      y += (lines.length - 1) * 12 * U + 13 * U;
+      ctx.fillStyle = MUTED; ctx.font = F(500, 8.5); ctx.fillText(`goal ${fmtGoal(c)}`, x + 13 * U, y);
+      if (finished) {
+        ctx.textAlign = "right"; ctx.fillStyle = col; ctx.font = F(800, 10);
+        ctx.fillText(c.status === "n/a" ? "not seen" : fmtValue(c.value, c.unit), x + cw, y); ctx.textAlign = "left";
+      }
+      y += 16 * U;
+    }
+    ctx.fillStyle = MUTED; ctx.font = F(500, 7.5);
+    ctx.fillText("180° = straight joint", x, y);
+    if (getLift(r.lift).checks.some((c) => c.unit === "torso")) { y += 10 * U; ctx.fillText("torso = shoulder-to-hip length", x, y); }
+    y += 12 * U;
+
+    // coach tip for ~3 s after each rep, at the bottom of the column
+    let tr = null;
+    for (const q of r.reps) if (i >= q.end && i < q.end + 3 * r.fps) tr = q;
+    if (!tr || (repAt(r, i) >= 0 && r.reps[repAt(r, i)] !== tr)) return;
+    const bad = tr.checks.find((c) => c.status === "fix") || tr.checks.find((c) => c.status === "borderline");
+    const tip = bad ? tipFor(r.lift, bad.key) : null;
+    const tw = cw - 8 * U;
+    ctx.font = F(800, 10.5);
+    const head = wrap(ctx, bad ? bad.cue : "Every measured check on target. Nice rep!", tw).slice(0, 4);
+    ctx.font = F(500, 9);
+    const body = tip ? wrap(ctx, tip.how, tw) : [];
+    const room = Math.floor((STORY_H - 24 * U - y - (26 + head.length * 13) * U) / (11.5 * U));
+    const bl = body.slice(0, Math.max(0, room));
+    const h = (26 + head.length * 13 + (bl.length ? 4 + bl.length * 11.5 : 0)) * U;
+    const t = Math.min(1, (i - tr.end) / (0.25 * r.fps));
+    ctx.save(); ctx.globalAlpha = t;
+    const ty = Math.max(y, STORY_H - 20 * U - h);
+    rrect(ctx, x - 6 * U, ty, cw + 12 * U, h, 10 * U); ctx.fillStyle = CARD; ctx.fill();
+    const col = !bad ? GREEN : bad.status === "fix" ? RED : AMBER;
+    rrect(ctx, x - 6 * U, ty, 4 * U, h, 2 * U); ctx.fillStyle = col; ctx.fill();
+    ctx.fillStyle = col; ctx.font = F(800, 7.5);
+    ctx.fillText(bad ? `REP ${r.reps.indexOf(tr) + 1} · ${bad.status === "fix" ? "FIX" : "ALMOST"}` : `REP ${r.reps.indexOf(tr) + 1} · CLEAN`, x + 2 * U, ty + 12 * U);
+    ctx.fillStyle = TEXT; ctx.font = F(800, 10.5);
+    head.forEach((ln, j) => ctx.fillText(ln, x + 2 * U, ty + (25 + j * 13) * U));
+    ctx.fillStyle = "#cbd5e1"; ctx.font = F(500, 9);
+    bl.forEach((ln, j) => ctx.fillText(ln, x + 2 * U, ty + (25 + head.length * 13 + 4 + j * 11.5) * U));
+    ctx.restore();
   }
 
   drawPanel(ctx, i) {
