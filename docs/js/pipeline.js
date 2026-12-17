@@ -112,7 +112,10 @@ export async function analyze(video, opts, progress = () => {}) {
   let ts = (performance.now() | 0) * 10; // VIDEO mode needs increasing timestamps across runs
 
   // 1. quick look at 24 frames: where is the lifter, which circle is the plate
-  const findMsg = lift.signal === "bar" && !opts.noPlate ? "Finding the lifter and the plate…" : "Finding the lifter…";
+  // how to follow the bar: a plate (searched for and checked with the user; default), or
+  // the end of the bar (tapped by the user)
+  const track = opts.seed ? "plate" : opts.barEnd ? "end" : (opts.track || "plate");
+  const findMsg = lift.signal === "bar" && track === "plate" ? "Finding the lifter and the plate…" : "Finding the lifter…";
   progress(findMsg, 0);
   const samples = [], sPeople = [];
   let sPose = [];
@@ -147,6 +150,8 @@ export async function analyze(video, opts, progress = () => {}) {
   let endTap = opts.barEnd || null; // the end of the bar, tapped by the user (no plate on the bar)
   let onBar = false; // plate found along the bar
   const bodyOk = sPose.length >= 0.5 * nS; // else hands are unreliable for finding the plate
+  const usePlate = track === "plate";
+  const endMode = track === "end";
   if (lift.signal === "bar") {
     let hint = null, rRange = null;
     // body found in under half the frames (e.g. the plate hides the head): its hands and
@@ -163,7 +168,7 @@ export async function analyze(video, opts, progress = () => {}) {
       // so allow more here
       if (isFin(t)) rRange = [0.25 * t, 1.05 * t];
       // a bar held below the hands: look for the plate along the bar first
-      if (!opts.seed && !opts.noPlate && isFin(t) && BAR_LINE_LIFTS.has(lift.name)) {
+      if (!opts.seed && usePlate && isFin(t) && BAR_LINE_LIFTS.has(lift.name)) {
         const fr = samples.filter((s) => s.raw && s.hands.flat().every(isFin)).map((s) => ({ gray: s.raw, hands: s.hands }));
         seed = await findSeedOnBar(cv, fr, t, (f) => progress(`Finding the bar… ${Math.round(100 * f)}%`, 0.03 + 0.02 * f));
         onBar = !!seed;
@@ -171,17 +176,17 @@ export async function analyze(video, opts, progress = () => {}) {
     }
     samples.forEach((s) => { if (s.raw) s.raw.delete(); });
     // no plate on the bar (the user said so): don't search for one
-    seed = opts.seed || seed || (opts.noPlate ? null : await findSeed(cv, samples, hint, rRange, Math.min(w, h),
+    seed = opts.seed || seed || (!usePlate ? null : await findSeed(cv, samples, hint, rRange, Math.min(w, h),
       (f) => progress(`Searching for the plate… ${Math.round(100 * f)}%${hint ? "" : " (no hands visible, so this takes longer)"}`, 0.03 + 0.02 * f)));
     // let the user check the plate on the first frame (where tracking starts), and point
     // at the right one if it's wrong: in a busy gym, circle finding alone can pick the
     // wrong circle
     if (endTap) seed = null;
-    else if (opts.confirmPlate && samples.length && !opts.seed) {
+    else if ((usePlate || endMode) && opts.confirmPlate && samples.length && !opts.seed) {
       const s0 = samples[0];
       const shown = seed ? relocate(cv, s0.gray, s0.mag, seed[2], [seed[0], seed[1]]) || seed : null;
-      progress(opts.noPlate ? "Where's the end of the bar?" : "Is this the plate?", null);
-      const ans = await opts.confirmPlate({ image: firstImg, circle: shown, endOnly: !!opts.noPlate,
+      progress(endMode ? "Where's the end of the bar?" : "Is this the plate?", null);
+      const ans = await opts.confirmPlate({ image: firstImg, circle: shown, endOnly: endMode,
         pick: (x, y) => tapSeed(cv, s0.gray, s0.mag, x, y) });
       if (ans && ans.barEnd) { seed = null; endTap = ans.barEnd; trusted = true; }
       else if (ans && ans.picked && ans.circle) { seed = ans.circle; trusted = true; }
@@ -298,7 +303,7 @@ export async function analyze(video, opts, progress = () => {}) {
       }
     } else if (wrist) {
       const carrier = carrierPoint(lift, pose, side);
-      warnings.push(`${opts.noPlate ? "no plates on the bar" : "no plate found"}: using the ${carrierName(lift)} as the bar (no plate scale)`);
+      warnings.push(`no plate found: using the ${carrierName(lift)} as the bar (no plate scale)`);
       bar = makeBar(carrier.x, carrier.y, new Float64Array(n).fill(NaN), fps, carrierName(lift));
     } else throw new Error("Couldn't find a plate or a person to track.");
     if (bar.source === "plate" && opts.plateCm && opts.plateCm !== 45) {

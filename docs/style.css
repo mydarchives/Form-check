@@ -100,3 +100,6 @@ body.pw-open { overflow: hidden; }
 .pw-restore { width: 100%; }
 .pw-links { font-size: 13px; margin: 10px 0 0; }
 .pw-links a { color: var(--muted); }
+.more { color: var(--muted); font-size: 14px; margin-top: 4px; }
+.more summary { cursor: pointer; }
+.more .grid { margin-top: 8px; }

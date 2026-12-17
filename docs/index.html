@@ -34,19 +34,23 @@
           <option value="muscleup">Muscle-up</option>
         </select>
       </label>
-      <label class="baronly">Plates on the bar
-        <select id="plates"><option value="yes">Yes</option><option value="no">No (empty bar)</option></select>
-      </label>
-      <label>Reps <input id="reps" type="number" min="1" max="30" inputmode="numeric" placeholder="auto"></label>
       <label>Weight <input id="weight" type="number" min="0" step="any" inputmode="decimal" placeholder="optional"></label>
       <label>Unit
         <select id="unit"><option>lb</option><option>kg</option></select>
       </label>
-      <label class="bodyonly">Your height <span class="ftin hunit-us"><input id="heightFt" type="number" min="3" max="7" inputmode="numeric" placeholder="ft" aria-label="feet"><span>ft</span><input id="heightIn" type="number" min="0" max="11.9" step="any" inputmode="decimal" placeholder="in" aria-label="inches"><span>in</span></span><span class="ftin hunit-metric"><input id="height" type="number" min="100" max="230" inputmode="numeric" placeholder="for scale" aria-label="centimetres"><span>cm</span></span></label>
-      <label>Detail
-        <select id="detail"><option value="30">Full (best)</option><option value="15">Quick (about 2× faster)</option></select>
-      </label>
+      <label>Your height <span class="ftin hunit-us"><input id="heightFt" type="number" min="3" max="7" inputmode="numeric" placeholder="ft" aria-label="feet"><span>ft</span><input id="heightIn" type="number" min="0" max="11.9" step="any" inputmode="decimal" placeholder="in" aria-label="inches"><span>in</span></span><span class="ftin hunit-metric"><input id="height" type="number" min="100" max="230" inputmode="numeric" placeholder="optional" aria-label="centimetres"><span>cm</span></span></label>
     </div>
+    <details class="more"><summary>More options</summary>
+      <div class="grid">
+        <label>Reps <input id="reps" type="number" min="1" max="30" inputmode="numeric" placeholder="auto"></label>
+        <label>Detail
+          <select id="detail"><option value="30">Full (best)</option><option value="15">Quick (about 2× faster)</option></select>
+        </label>
+        <label class="baronly">Follow the bar by
+          <select id="track"><option value="plate">Plate (automatic)</option><option value="end">Bar end (empty bar)</option></select>
+        </label>
+      </div>
+    </details>
     <details class="tips"><summary>Filming tips</summary>
       <ul>
         <li>Film from the side, at about hip height, a few steps back: the whole body and the plate in view.</li>

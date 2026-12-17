@@ -49,7 +49,7 @@ def _log(msg, verbose):
 def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb",
             reps: int | None = None, height_cm: float | None = None, facing: str | None = None,
             midfoot_px: float | None = None, seed: tuple[float, ...] | None = None,
-            bar_end: tuple[float, float] | None = None, no_plate: bool = False,
+            bar_end: tuple[float, float] | None = None,
             plate_cm: float = 45.0, out_dir: str | None = None, use_pose: bool = True,
             stabilize: bool = True,
             render: bool = True, history_csv: str | None = None, session_date: str | None = None,
@@ -105,6 +105,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
             if np.isfinite(torso):
                 r_range = (0.25 * torso, 0.75 * torso)
         on_bar = False
+        no_plate = bar_end is not None  # the end of the bar was pointed at: no plate search
         if bar_end is not None:
             # no plate on the bar (or none in view): the user pointed at the end of the bar
             _log(f"following the end of the bar from ({bar_end[0]:.0f}, {bar_end[1]:.0f})...", verbose)
@@ -163,8 +164,7 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
                 bar = B.from_wrists(wrist, info.fps)
         elif wrist is not None:
             carrier = carrier_point(spec, pose, side)
-            warnings.append(f"{'no plates on the bar' if no_plate else 'no plate found'}: "
-                            f"using the {carrier_name(spec)} as the bar (no plate scale)")
+            warnings.append(f"no plate found: using the {carrier_name(spec)} as the bar (no plate scale)")
             bar = B.from_wrists(carrier, info.fps, carrier_name(spec))
         else:
             raise RuntimeError("could not find a plate or a person to track")

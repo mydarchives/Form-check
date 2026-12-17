@@ -27,16 +27,19 @@ function heightCm() {
 }
 let file = null, overlay = null, last = null, lastCompare = null;
 
-// no plate on the bar: skip the plate search (you point at the end of the bar instead)
-const noPlate = () => !BODY_ONLY.has($("lift").value) && $("plates").value === "no";
 function updateBodyOnly() {
   const body = BODY_ONLY.has($("lift").value);
-  // height sets the scale when there's no plate to measure against
-  document.querySelectorAll(".bodyonly").forEach((el) => { el.style.display = body || noPlate() ? "" : "none"; });
   document.querySelectorAll(".baronly").forEach((el) => { el.style.display = body ? "none" : ""; });
 }
 $("lift").addEventListener("change", updateBodyOnly);
-$("plates").addEventListener("change", updateBodyOnly);
+// height (for scale when there's no plate to measure against) and unit: remembered
+const HEIGHT_IDS = ["unit", "heightFt", "heightIn", "height"];
+try {
+  const saved = JSON.parse(localStorage.getItem("fc-height") || "{}");
+  for (const id of HEIGHT_IDS) if (saved[id] != null) $(id).value = saved[id];
+} catch {}
+const saveHeight = () => { try { localStorage.setItem("fc-height", JSON.stringify(Object.fromEntries(HEIGHT_IDS.map((id) => [id, $(id).value])))); } catch {} };
+for (const id of HEIGHT_IDS) $(id).addEventListener("change", saveHeight);
 $("unit").addEventListener("change", () => {
   // carry an entered height over to the other unit
   const us = $("unit").value === "lb";
@@ -48,9 +51,10 @@ $("unit").addEventListener("change", () => {
     if (Number.isFinite(ft)) $("height").value = Math.round((ft * 12 + inch) * 2.54);
   }
   showHeightUnit();
+  saveHeight();
+});
 try { const l = localStorage.getItem("fc-layout"); if (l) $("layout").value = l; } catch {}
 $("layout").addEventListener("change", () => { try { localStorage.setItem("fc-layout", $("layout").value); } catch {} });
-});
 showHeightUnit();
 updateBodyOnly();
 
@@ -156,7 +160,7 @@ $("go").addEventListener("click", async () => {
     await Promise.race([loadVideo(video, file), stalled]);
     const opts = {
       lift: $("lift").value, reps: num("reps"), weight: num("weight"), unit: $("unit").value,
-      heightCm: BODY_ONLY.has($("lift").value) || noPlate() ? heightCm() : null, plateCm: 45, noPlate: noPlate(),
+      heightCm: heightCm(), plateCm: 45, track: $("track").value,
       fileName: file.name, fps: num("detail") || 30,
       confirmPlate: async (q) => {
         if (run !== runId) return {};

@@ -35,8 +35,6 @@ def main(argv=None) -> int:
                    "first frame (its size is then found), or x,y,r")
     p.add_argument("--bar-end", help="empty bar or no plate in view: the end of the bar (sleeve tip nearest "
                    "the camera) as x,y in px in the first frame; it is followed through the video")
-    p.add_argument("--no-plate", action="store_true", help="empty bar: don't search for a plate "
-                   "(faster); the shoulders (squat) or hands stand in for the bar unless --bar-end is given")
     p.add_argument("--out", help="output folder (default: <video>_formcheck)")
     p.add_argument("--history", help="CSV of past sessions to compare with and append to")
     p.add_argument("--date", help="session date for the history row (default today)")
@@ -50,7 +48,7 @@ def main(argv=None) -> int:
     bar_end = tuple(float(v) for v in a.bar_end.split(","))[:2] if a.bar_end else None
     try:
         r = analyze(a.video, a.lift, weight=a.weight, unit=a.unit, reps=a.reps,
-                    height_cm=a.height_cm if a.height_cm else _ft_in_to_cm(a.height), facing=a.facing, midfoot_px=a.midfoot_px, seed=seed, bar_end=bar_end, no_plate=a.no_plate,
+                    height_cm=a.height_cm if a.height_cm else _ft_in_to_cm(a.height), facing=a.facing, midfoot_px=a.midfoot_px, seed=seed, bar_end=bar_end,
                     plate_cm=a.plate_cm, out_dir=a.out, use_pose=not a.no_pose,
                     render=not a.no_video, stabilize=not a.no_stabilize, history_csv=a.history, session_date=a.date,
                     verbose=not a.quiet)
