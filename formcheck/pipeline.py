@@ -49,7 +49,7 @@ def _log(msg, verbose):
 def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb",
             reps: int | None = None, height_cm: float | None = None, facing: str | None = None,
             midfoot_px: float | None = None, seed: tuple[float, ...] | None = None,
-            bar_end: tuple[float, float] | None = None,
+            bar_end: tuple[float, float] | None = None, no_plate: bool = False,
             plate_cm: float = 45.0, out_dir: str | None = None, use_pose: bool = True,
             stabilize: bool = True,
             render: bool = True, history_csv: str | None = None, session_date: str | None = None,
@@ -117,10 +117,10 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
                 warnings.append(f"the end of the bar was only followed in {bar.hit_rate:.0%} of frames: "
                                 f"using the {carrier_name(spec)} as the bar instead (no plate scale)")
                 bar = B.from_wrists(carrier, info.fps, carrier_name(spec))
-        else:
+        elif not no_plate:
             _log("finding the plate...", verbose)
-        if bar is not None:
-            pass
+        if bar is not None or no_plate:
+            s = None  # no plate on the bar (the user said so): don't search for one
         elif seed is not None and len(seed) == 2:
             # the user pointed at the plate in the first frame
             s = B.tap_seed(read_frame(info.path, 0), *seed)
@@ -132,13 +132,13 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
         # camera the near plate can be far from them, and when the bar rests on the floor)
         if bar is None:
             trusted = s is not None
-        if bar is None and s is None and spec.name in B.BAR_LINE_LIFTS and body_ok and np.isfinite(torso):
+        if bar is None and s is None and not no_plate and spec.name in B.BAR_LINE_LIFTS and body_ok and np.isfinite(torso):
             # a bar held below the hands: look for the plate along the bar first
             s = B.find_seed_on_bar(info, wrists, torso)
             on_bar = s is not None
             if on_bar:
                 _log("  found along the bar", verbose)
-        if bar is None:
+        if bar is None and not no_plate:
             s = s or B.find_seed(info, hint_xy=hint, r_range=r_range)
         if bar is not None:
             pass
@@ -163,7 +163,8 @@ def analyze(video: str, lift: str, weight: float | None = None, unit: str = "lb"
                 bar = B.from_wrists(wrist, info.fps)
         elif wrist is not None:
             carrier = carrier_point(spec, pose, side)
-            warnings.append(f"no plate found: using the {carrier_name(spec)} as the bar (no plate scale)")
+            warnings.append(f"{'no plates on the bar' if no_plate else 'no plate found'}: "
+                            f"using the {carrier_name(spec)} as the bar (no plate scale)")
             bar = B.from_wrists(carrier, info.fps, carrier_name(spec))
         else:
             raise RuntimeError("could not find a plate or a person to track")

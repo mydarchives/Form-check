@@ -87,6 +87,7 @@ Overrides, if auto-detection gets it wrong:
 
 | Flag | Use when |
 |---|---|
+| `--no-plate` | empty bar: skip the plate search (faster); the shoulders (squat) or hands stand in for the bar unless `--bar-end` is given. On the website: *Plates on the bar: No* |
 | `--bar-end x,y` | empty bar or no plate in view: the end of the bar (sleeve tip nearest the camera) in the first frame, in px; it is followed through the video |
 | `--seed x,y` | the wrong circle was picked as the plate: the plate's centre in the first frame, in px (its size is found; `x,y,r` also works). The plate is then followed on its own, not kept near the hands |
 | `--plate-cm 35` | rarely needed: every full-size plate (45 lb / 20 kg, iron or bumper) is 45 cm across, and a plate that looks much smaller than the lifter is detected and distances fall back to body size |
@@ -127,7 +128,8 @@ Overrides, if auto-detection gets it wrong:
    background). A plate you picked is followed on its own, not kept near the hands: from an
    angled camera the near plate can be well away from them, and a deadlift bar rests on the floor
    between reps. In the Python version, `--seed x,y` does the same.
-   **Empty bar, or no plate in view:** on that same step, tap the end of the bar (the sleeve tip
+   **Empty bar, or no plate in view:** choose *Plates on the bar: No* to skip the plate search
+   (on a test clip, 4 of the 7 minutes), or on that same step, tap the end of the bar (the sleeve tip
    nearest the camera) instead (`--bar-end x,y` in the Python version). It is followed by
    template matching, against the tapped patch and the last good match, in a window around where
    it was heading. Unless the camera looks straight along the bar, its end is nearer the camera

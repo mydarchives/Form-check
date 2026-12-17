@@ -27,10 +27,16 @@ function heightCm() {
 }
 let file = null, overlay = null, last = null, lastCompare = null;
 
+// no plate on the bar: skip the plate search (you point at the end of the bar instead)
+const noPlate = () => !BODY_ONLY.has($("lift").value) && $("plates").value === "no";
 function updateBodyOnly() {
-  document.querySelectorAll(".bodyonly").forEach((el) => { el.style.display = BODY_ONLY.has($("lift").value) ? "" : "none"; });
+  const body = BODY_ONLY.has($("lift").value);
+  // height sets the scale when there's no plate to measure against
+  document.querySelectorAll(".bodyonly").forEach((el) => { el.style.display = body || noPlate() ? "" : "none"; });
+  document.querySelectorAll(".baronly").forEach((el) => { el.style.display = body ? "none" : ""; });
 }
 $("lift").addEventListener("change", updateBodyOnly);
+$("plates").addEventListener("change", updateBodyOnly);
 $("unit").addEventListener("change", () => {
   // carry an entered height over to the other unit
   const us = $("unit").value === "lb";
@@ -58,11 +64,11 @@ function showError(msg) { $("error").hidden = false; $("error").textContent = ms
 
 // Show the first frame with the plate the analysis found; the user confirms it or taps the
 // right one. Resolves with { circle, picked } or { skip: true }.
-function confirmPlate({ image, circle, pick }) {
+function confirmPlate({ image, circle, pick, endOnly }) {
   const box = $("confirm"), cv = $("confirmCanvas"), ctx = cv.getContext("2d");
   cv.width = image.width; cv.height = image.height;
   let cur = circle, picked = false;
-  let mode = "plate", end = null; // "end": the user is pointing at the end of an empty bar
+  let mode = endOnly ? "end" : "plate", end = null; // "end": the user is pointing at the end of an empty bar
   const lw = Math.max(3, image.width / 160);
   const ring = (x, y, r, color) => {
     ctx.lineWidth = lw * 2; ctx.strokeStyle = "rgba(0,0,0,0.6)";
@@ -150,7 +156,7 @@ $("go").addEventListener("click", async () => {
     await Promise.race([loadVideo(video, file), stalled]);
     const opts = {
       lift: $("lift").value, reps: num("reps"), weight: num("weight"), unit: $("unit").value,
-      heightCm: BODY_ONLY.has($("lift").value) ? heightCm() : null, plateCm: 45,
+      heightCm: BODY_ONLY.has($("lift").value) || noPlate() ? heightCm() : null, plateCm: 45, noPlate: noPlate(),
       fileName: file.name, fps: num("detail") || 30,
       confirmPlate: async (q) => {
         if (run !== runId) return {};
