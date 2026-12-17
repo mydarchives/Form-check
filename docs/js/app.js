@@ -60,7 +60,7 @@ updateBodyOnly();
 
 $("file").addEventListener("change", (e) => {
   file = e.target.files[0] || null;
-  $("fileLabel").textContent = file ? `📹 ${file.name}` : "📹 Choose a video of your set";
+  $("fileLabel").textContent = file ? `◉ ${file.name}` : "＋ Choose a video of your set";
   $("go").disabled = !file;
 });
 
@@ -242,7 +242,7 @@ $("export").addEventListener("click", async () => {
     showError(e.message || String(e));
   } finally {
     video.playbackRate = rate;
-    btn.disabled = false; btn.textContent = "🎬 Export video";
+    btn.disabled = false; btn.textContent = "Export video";
   }
 });
 

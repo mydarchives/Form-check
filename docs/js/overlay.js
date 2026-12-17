@@ -4,12 +4,13 @@
 //   Panel (panel.js):  the live analysis panel
 import { Panel, liveAngles } from "./panel.js";
 import { SIDE } from "./metrics.js";
+import { C, badge, glow, noGlow, rgba, scoreColor } from "./theme.js";
 
 const SKELETON = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24],
   [23, 25], [25, 27], [27, 29], [29, 31], [27, 31], [24, 26], [26, 28], [28, 30], [30, 32], [28, 32]];
 const fin = Number.isFinite;
-export const ACCENT = "#facc15", CYAN = "#22d3ee";
-export const scoreColor = (s) => (s == null ? "#e5e7eb" : s >= 80 ? "#4ade80" : s >= 50 ? "#fbbf24" : "#f87171");
+export const ACCENT = C.accent, CYAN = C.cyan;
+export { scoreColor };
 
 export function frameIndex(result, t) {
   return Math.min(result.frames - 1, Math.max(0, Math.floor(t * result.fps)));
@@ -30,55 +31,76 @@ export function toFrame(o, i, x, y) {
 export function drawAnnotations(ctx, result, i, lw) {
   const o = result._overlay, P = o.poseDraw;
   ctx.save();
-  // skeleton
-  if (P && fin(P.xy[i * 66])) {
-    const k = i * 66;
-    ctx.strokeStyle = "rgba(255,255,255,0.85)"; ctx.lineWidth = 3 * lw; ctx.lineCap = "round";
-    ctx.beginPath();
-    for (const [a, b] of SKELETON) {
-      if (!fin(P.xy[k + 2 * a]) || !fin(P.xy[k + 2 * b])) continue;
-      ctx.moveTo(P.xy[k + 2 * a], P.xy[k + 2 * a + 1]); ctx.lineTo(P.xy[k + 2 * b], P.xy[k + 2 * b + 1]);
-    }
-    ctx.stroke();
-    ctx.fillStyle = CYAN;
-    for (let j = 11; j < 33; j++) {
-      const x = P.xy[k + 2 * j], y = P.xy[k + 2 * j + 1];
-      if (fin(x)) { ctx.beginPath(); ctx.arc(x, y, 3.5 * lw, 0, 7); ctx.fill(); }
-    }
-  }
-  // mid-foot line
+  ctx.lineCap = "round"; ctx.lineJoin = "round";
+  // mid-foot line: a dotted plumb line with a small diamond on the floor
   if (fin(o.midfoot)) {
     const a = toFrame(o, i, o.midfoot, 0), b = toFrame(o, i, o.midfoot, result.h);
-    ctx.setLineDash([10 * lw, 10 * lw]); ctx.strokeStyle = "rgba(255,255,255,0.45)"; ctx.lineWidth = 1.5 * lw;
+    ctx.setLineDash([2 * lw, 7 * lw]); ctx.strokeStyle = rgba(C.violet, 0.85); ctx.lineWidth = 2 * lw;
     ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke(); ctx.setLineDash([]);
   }
-  // bar path for this rep (or the last 2 s)
+  // skeleton: soft cyan halo under a crisp bright core
+  if (P && fin(P.xy[i * 66])) {
+    const k = i * 66;
+    const bones = () => {
+      ctx.beginPath();
+      for (const [a, b] of SKELETON) {
+        if (!fin(P.xy[k + 2 * a]) || !fin(P.xy[k + 2 * b])) continue;
+        ctx.moveTo(P.xy[k + 2 * a], P.xy[k + 2 * a + 1]); ctx.lineTo(P.xy[k + 2 * b], P.xy[k + 2 * b + 1]);
+      }
+    };
+    bones(); ctx.strokeStyle = rgba(C.cyan, 0.22); ctx.lineWidth = 10 * lw; ctx.stroke();
+    ctx.strokeStyle = rgba(C.cyan, 0.45); ctx.lineWidth = 5 * lw; ctx.stroke();
+    ctx.strokeStyle = "rgba(235,252,255,0.95)"; ctx.lineWidth = 1.8 * lw; ctx.stroke();
+    for (let j = 11; j < 33; j++) {
+      const x = P.xy[k + 2 * j], y = P.xy[k + 2 * j + 1];
+      if (!fin(x)) continue;
+      const big = j <= 28; // hands and feet get a smaller node
+      ctx.fillStyle = "rgba(4,10,20,0.9)"; ctx.beginPath(); ctx.arc(x, y, (big ? 5 : 3.5) * lw, 0, 7); ctx.fill();
+      ctx.strokeStyle = C.cyan; ctx.lineWidth = 1.6 * lw; ctx.stroke();
+      ctx.fillStyle = "#fff"; ctx.beginPath(); ctx.arc(x, y, 1.4 * lw, 0, 7); ctx.fill();
+    }
+  }
+  // bar path for this rep (or the last 2 s): a trail that fades out behind the bar
   const k = repAt(result, i), lo = k >= 0 ? result.reps[k].start : Math.max(0, i - 2 * result.fps);
-  ctx.strokeStyle = ACCENT; ctx.lineWidth = 4 * lw; ctx.lineJoin = "round"; ctx.lineCap = "round";
-  ctx.beginPath();
-  let started = false;
   const X = o.dx || o.x, Y = o.dy || o.y; // drawn where the bar is in the picture
-  for (let j = lo; j <= i; j++) {
-    if (!fin(X[j]) || !fin(Y[j])) continue;
-    const [x, y] = toFrame(o, i, X[j], Y[j]);
-    if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
+  const pts = [];
+  for (let j = lo; j <= i; j++) if (fin(X[j]) && fin(Y[j])) pts.push(toFrame(o, i, X[j], Y[j]));
+  if (pts.length > 1) {
+    ctx.beginPath(); ctx.moveTo(pts[0][0], pts[0][1]);
+    for (const p of pts) ctx.lineTo(p[0], p[1]);
+    ctx.strokeStyle = rgba(C.accent, 0.16); ctx.lineWidth = 13 * lw; ctx.stroke();
+    ctx.lineWidth = 3.5 * lw;
+    for (let n = 1; n < pts.length; n++) {
+      ctx.strokeStyle = rgba(C.accent, 0.25 + 0.75 * (n / (pts.length - 1)));
+      ctx.beginPath(); ctx.moveTo(pts[n - 1][0], pts[n - 1][1]); ctx.lineTo(pts[n][0], pts[n][1]); ctx.stroke();
+    }
   }
-  ctx.stroke();
+  // the bar now: a targeting reticle
   if (fin(X[i])) {
-    const [x, y] = toFrame(o, i, X[i], Y[i]);
-    ctx.fillStyle = "#ef4444"; ctx.beginPath(); ctx.arc(x, y, 7 * lw, 0, 7); ctx.fill();
+    const [x, y] = toFrame(o, i, X[i], Y[i]), R = 14 * lw;
+    ctx.strokeStyle = C.accent; ctx.lineWidth = 2 * lw; ctx.lineCap = "butt";
+    for (let q = 0; q < 4; q++) {
+      const a0 = q * Math.PI / 2 + 0.25;
+      ctx.beginPath(); ctx.arc(x, y, R, a0, a0 + Math.PI / 2 - 0.5); ctx.stroke();
+    }
+    ctx.beginPath();
+    for (const [ux, uy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { ctx.moveTo(x + ux * R * 0.55, y + uy * R * 0.55); ctx.lineTo(x + ux * R * 1.45, y + uy * R * 1.45); }
+    ctx.lineWidth = 1.5 * lw; ctx.stroke();
+    glow(ctx, C.accent, 12 * lw);
+    ctx.fillStyle = C.accent; ctx.beginPath(); ctx.arc(x, y, 4 * lw, 0, 7); ctx.fill();
+    noGlow(ctx);
   }
-  // numbered markers at the joints the panel reports
+  // numbered markers at the joints the panel reports, joined to the joint by a leader line
   if (P && fin(P.xy[i * 66]) && result.scene.side) {
     const S = SIDE[result.scene.side];
     liveAngles(result).forEach(([, key, joint], n) => {
       const hidden = o.legsHidden && o.legsHidden[i] && ["knee", "hip", "lean"].includes(key);
       const j = S[joint], x = P.xy[i * 66 + 2 * j], y = P.xy[i * 66 + 2 * j + 1];
       if (!fin(x) || hidden) return;
-      const r = 11 * lw, dx = 22 * lw;
-      ctx.fillStyle = ACCENT; ctx.beginPath(); ctx.arc(x + dx, y, r, 0, 7); ctx.fill();
-      ctx.fillStyle = "#111"; ctx.font = `800 ${13 * lw}px system-ui, sans-serif`;
-      ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.fillText(String(n + 1), x + dx, y + 0.5 * lw);
+      const r = 11 * lw, dx = 26 * lw, dy = -10 * lw;
+      ctx.strokeStyle = rgba(C.accent, 0.8); ctx.lineWidth = 1.2 * lw; ctx.lineCap = "round";
+      ctx.beginPath(); ctx.moveTo(x + 5 * lw, y); ctx.lineTo(x + dx - r * 0.9, y + dy * 0.6); ctx.stroke();
+      badge(ctx, x + dx, y + dy, r, n + 1, lw);
     });
   }
   ctx.restore();

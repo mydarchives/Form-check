@@ -13,7 +13,7 @@ const fs = require('fs');
   await page.goto(url);
   await page.setInputFiles('#file', video);
   await page.selectOption('#lift', lift);
-  if (reps) await page.fill('#reps', reps);
+  if (reps) { await page.click('.more summary'); await page.fill('#reps', reps); }
   if (detail) await page.selectOption('#detail', detail);
   await page.click('#go');
   // accept the plate check on the first frame

@@ -61,7 +61,7 @@ export function showPaywall() {
     wrap.appendChild(box);
     const close = el("button", "pw-close", "×");
     close.setAttribute("aria-label", "Close");
-    box.append(close, el("div", "pw-icon", "🏋️"), el("h2", null, "Form Check Pro"),
+    box.append(close, el("div", "pw-icon", ""), el("h2", null, "Form Check Pro"),
       el("p", "pw-sub", "You've used your free analysis. Keep checking every set:"));
     const ul = el("ul", "pw-list");
     for (const t of ["Unlimited form checks for every lift", "Rep-by-rep scores and how-to-fix drills",
