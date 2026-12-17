@@ -213,6 +213,9 @@ export async function analyze(video, opts, progress = () => {}) {
     } catch (e) { console.warn(e); warnings.push("the backup body tracker couldn't load: no joint angles"); }
   }
   const t0 = performance.now();
+  // every frame in order: read them by playing the video (much faster than seeking to each)
+  const streaming = await grab.startStream(fps, n);
+  try {
   for (let i = 0; i < n; i++) {
     const img = await grab.grab(i, fps);
     const p = detect(landmarker, grab.canvas, w, h, (ts += Math.round(1000 / fps)), ls && ls.strip);
@@ -253,6 +256,8 @@ export async function analyze(video, opts, progress = () => {}) {
     const el = (performance.now() - t0) / 1000, left = (el / (i + 1)) * (n - i - 1);
     progress(`Analyzing frame ${i + 1} of ${n}${mn ? " with the backup body tracker" : ""} · about ${left > 90 ? `${Math.ceil(left / 60)} min` : `${Math.ceil(left)} s`} left`, 0.05 + 0.9 * (i + 1) / n);
   }
+  } finally { grab.stopStream(); }
+  if (grab.st === null && streaming) console.log(`read ${n} frames by playing`);
   if (cam) cam.finish();
   if (endT) endT.finish();
 
