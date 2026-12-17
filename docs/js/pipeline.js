@@ -65,6 +65,48 @@ export function movesWithBody(plateY, bodyY, torso) {
   return corr >= 0.7 && plateRange / bodyRange >= 0.5 && plateRange / bodyRange <= 1.8;
 }
 
+// Whether the plate found can be used without asking the user: only a plate found along the
+// bar (findSeedOnBar) is a candidate, and followed through the quick-look frames it must be
+// found in most of them, sit level with where the bar is held and move up and down with it.
+// Circles found by searching the whole frame can't be trusted this way: on test clips a
+// circle on the lifter's back (empty bar) passed all these tests, and on a loaded squat the
+// search picked a ceiling light. A wrong "sure" costs a wrong analysis, a wrong "unsure"
+// only a question, so the tests are strict.
+function plateSure(cv, samples, poses, seed, lift) {
+  const r = seed[2], J = lift.name === "squat" ? [11, 12] : [15, 16];
+  const py = [], cy = [], dx = [], dy = [], torsos = [];
+  let tried = 0;
+  for (let k = 0; k < samples.length; k++) {
+    const p = poses[k], s = samples[k];
+    if (!p || !s) continue;
+    const at = (j) => [p.xy[2 * j], p.xy[2 * j + 1]];
+    const pts = J.map(at).filter((q) => q.every(isFin));
+    if (!pts.length) continue;
+    tried++;
+    for (const [a, b] of [[11, 23], [12, 24]]) {
+      const d = Math.hypot(at(a)[0] - at(b)[0], at(a)[1] - at(b)[1]);
+      if (isFin(d)) torsos.push(d);
+    }
+    const c = relocate(cv, s.gray, s.mag, r, pts);
+    if (!c) continue;
+    const q = pts.reduce((u, v) => (Math.hypot(v[0] - c[0], v[1] - c[1]) < Math.hypot(u[0] - c[0], u[1] - c[1]) ? v : u));
+    py.push(c[1]); cy.push(q[1]); dx.push(Math.abs(c[0] - q[0])); dy.push(Math.abs(c[1] - q[1]));
+  }
+  const T = torsos.length ? pct(torsos, 50) : NaN;
+  const why = (ok, reason) => ({ ok, reason, found: py.length, tried });
+  if (tried < 8 || !isFin(T)) return why(false, "too few frames with the body");
+  if (py.length < 0.7 * tried) return why(false, "not found in most frames");
+  if (pct(dy, 50) > 0.35 * T || pct(dx, 50) > 1.2 * T) return why(false, "not where the bar is held");
+  const bodyRange = pct(cy, 95) - pct(cy, 5), plateRange = pct(py, 95) - pct(py, 5);
+  if (bodyRange < 0.15 * T) return why(false, "the body hardly moves");
+  const ma = py.reduce((u, v) => u + v, 0) / py.length, mb = cy.reduce((u, v) => u + v, 0) / cy.length;
+  let sab = 0, saa = 0, sbb = 0;
+  for (let i = 0; i < py.length; i++) { sab += (py[i] - ma) * (cy[i] - mb); saa += (py[i] - ma) ** 2; sbb += (cy[i] - mb) ** 2; }
+  const corr = saa > 0 ? sab / Math.sqrt(saa * sbb) : 0, ratio = plateRange / bodyRange;
+  if (corr < 0.8 || ratio < 0.5 || ratio > 2.2) return why(false, `doesn't move with the body (corr ${corr.toFixed(2)}, ${ratio.toFixed(2)}x)`);
+  return why(true, `corr ${corr.toFixed(2)}, ${ratio.toFixed(2)}x`);
+}
+
 // What carries the bar when no plate is seen: the shoulders in a squat (the bar sits on the
 // upper back), else the hands.
 const carrierName = (lift) => (lift.name === "squat" ? "shoulders" : "wrists");
@@ -140,6 +182,7 @@ export async function analyze(video, opts, progress = () => {}) {
   // others in view: from here on, look at the lifter only
   const ls = lifterStrip(sPeople, w);
   if (ls) sPose = ls.people;
+  const samplePose = sPose.slice(); // per quick-look frame (null where no body)
   samples.forEach((sm, k) => {
     const p = sPose[k];
     if (sm.raw && p) sm.hands = [[p.xy[30], p.xy[31]], [p.xy[32], p.xy[33]]];
@@ -149,6 +192,7 @@ export async function analyze(video, opts, progress = () => {}) {
   let seed = null, trusted = !!opts.seed || !!opts.barEnd; // a plate given by the user is trusted
   let endTap = opts.barEnd || null; // the end of the bar, tapped by the user (no plate on the bar)
   let onBar = false; // plate found along the bar
+  let plateCheck = null; // whether the plate found was sure enough not to ask (plateSure)
   const bodyOk = sPose.length >= 0.5 * nS; // else hands are unreliable for finding the plate
   const usePlate = track === "plate";
   const endMode = track === "end";
@@ -181,8 +225,12 @@ export async function analyze(video, opts, progress = () => {}) {
     // let the user check the plate on the first frame (where tracking starts), and point
     // at the right one if it's wrong: in a busy gym, circle finding alone can pick the
     // wrong circle
+    // a plate found with certainty isn't shown for checking: the user is only asked when
+    // unsure
+    const sure = usePlate && onBar && seed && !opts.seed && bodyOk ? plateSure(cv, samples, samplePose, seed, lift) : null;
+    if (sure) { plateCheck = sure; console.log(`plate check: ${sure.ok ? "sure" : "unsure"} (${sure.reason}; found in ${sure.found}/${sure.tried})`); }
     if (endTap) seed = null;
-    else if ((usePlate || endMode) && opts.confirmPlate && samples.length && !opts.seed) {
+    else if ((usePlate || endMode) && opts.confirmPlate && samples.length && !opts.seed && !(sure && sure.ok)) {
       const s0 = samples[0];
       const shown = seed ? relocate(cv, s0.gray, s0.mag, seed[2], [seed[0], seed[1]]) || seed : null;
       progress(endMode ? "Where's the end of the bar?" : "Is this the plate?", null);
@@ -438,7 +486,7 @@ export async function analyze(video, opts, progress = () => {}) {
     weight: opts.weight || null, unit: opts.unit || "lb", fps, frames: n, w, h,
     tracking: { pose_detection_rate: rate, pose_source: pose ? poseSource : null, bar_source: bar ? bar.source : lift.signal,
                 bar_hit_rate: bar ? bar.hit_rate : null, plate_radius_px: bar ? bar.radius_px : null,
-                camera_compensated: !!camUsed, plate_picked: trusted && !!bar && (bar.source === "plate" || bar.source === "bar end") },
+                camera_compensated: !!camUsed, plate_check: plateCheck && (plateCheck.ok ? "sure" : "asked"), plate_picked: trusted && !!bar && (bar.source === "plate" || bar.source === "bar end") },
     scene: { side: scene.side, facing: scene.facing > 0 ? "right" : "left", midfoot_x_px: scene.midfoot_x,
              m_per_px: scene.m_per_px, scale_source: scene.scale_source, camera_ratio: scene.camera_ratio,
              camera: scene.camera_ok },

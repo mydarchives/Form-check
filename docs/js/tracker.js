@@ -243,11 +243,15 @@ export async function findSeedOnBar(cv, frames, torso, onStep = () => {}) {
     picks.push(near.slice(1));
   }
   if (picks.length < 3) return null;
-  const sup = picks.map(([x, y, r]) => picks.filter((q) => Math.hypot(q[0] - x, q[1] - y) < 0.3 * r && Math.abs(q[2] - r) < 0.15 * r));
+  // the same plate in most frames: the bar moves up and down through the lift, so match the
+  // picks by sideways position and size, not height
+  const sup = picks.map(([x, , r]) => picks.filter((q) => Math.abs(q[0] - x) < 0.3 * r && Math.abs(q[2] - r) < 0.15 * r));
   const best = sup.reduce((a, b) => (b.length > a.length ? b : a));
   if (best.length < Math.max(3, 0.4 * picks.length)) return null;
-  const med = (k) => { const v = best.map((q) => q[k]).sort((a, b) => a - b); return v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2; };
-  return [med(0), med(1), med(2)];
+  const v = best.map((q) => q[2]).sort((a, b) => a - b);
+  const r = v.length % 2 ? v[v.length >> 1] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2;
+  // where it is first seen (picks are in frame order), nearest where tracking starts
+  return [best[0][0], best[0][1], r];
 }
 
 // The plate the user pointed at: of the circles around (tx, ty) in this frame (gray:

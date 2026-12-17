@@ -243,14 +243,17 @@ def find_seed_on_bar(info: VideoInfo, wrists: np.ndarray, torso: float,
         picks.append(max((c for c in cs if c[0] >= 0.9 * top), key=lambda c: c[3])[1:])
     if len(picks) < 3:
         return None
-    P_ = np.array(picks)
-    support = [((np.hypot(P_[:, 0] - x, P_[:, 1] - y) < 0.3 * r) & (np.abs(P_[:, 2] - r) < 0.15 * r))
-               for x, y, r in P_]
+    # the same plate in most frames: the bar moves up and down through the lift, so match
+    # the picks by sideways position and size, not height
+    P_ = np.array(picks)  # in frame order
+    support = [(np.abs(P_[:, 0] - x) < 0.3 * r) & (np.abs(P_[:, 2] - r) < 0.15 * r) for x, y, r in P_]
     k = int(np.argmax([m.sum() for m in support]))
     if support[k].sum() < max(3, 0.4 * len(picks)):
         return None
     m = support[k]
-    return float(np.median(P_[m, 0])), float(np.median(P_[m, 1])), float(np.median(P_[m, 2]))
+    # where it is first seen, nearest where tracking starts
+    j = int(np.argmax(m))
+    return float(P_[j, 0]), float(P_[j, 1]), float(np.median(P_[m, 2]))
 
 
 def tap_seed(frame: np.ndarray, tx: float, ty: float) -> tuple[float, float, float] | None:
